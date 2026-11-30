@@ -472,3 +472,61 @@ input[type=text],
         max-width: 380px;
     }
 }
+
+/* ===== 메인 화면 간격 최종 수정 ===== */
+
+#app:has(.main-logo) {
+    display: flex;
+    flex-direction: column;
+    justify-content: center !important;
+    align-items: center;
+    min-height: 100vh;
+    gap: 0 !important;
+    padding: 30px 24px !important;
+}
+
+/* 로고 */
+#app .main-logo {
+    width: 100%;
+    height: auto !important;
+    min-height: 0 !important;
+    flex: 0 0 auto !important;
+    margin: 0 0 24px !important;
+    padding: 0 !important;
+}
+
+#app .main-logo img {
+    display: block;
+    width: 100%;
+    max-width: 460px;
+    height: auto !important;
+    margin: 0 auto !important;
+}
+
+/* 메인 소개 문구 */
+#app .main-slogan {
+    margin: 0 0 28px !important;
+    padding: 0 !important;
+    font-size: 16px;
+    font-weight: 400;
+    line-height: 1.9;
+    letter-spacing: 0.8px;
+    text-align: center;
+    color: #d9c49e;
+}
+
+/* 메인 메뉴 */
+#app:has(.main-logo) .card-box {
+    width: 100%;
+    margin: 0 !important;
+    padding: 0 !important;
+    gap: 12px !important;
+}
+
+/* 버튼 높이 */
+#app:has(.main-logo) .btn {
+    min-height: 58px;
+    font-size: 17px;
+    font-weight: 500;
+    letter-spacing: 1px;
+}
