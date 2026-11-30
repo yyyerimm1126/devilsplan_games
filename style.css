@@ -189,3 +189,25 @@ button.gbin:not(:disabled) { cursor: pointer; }
     margin: 0 auto;
     object-fit: contain;
 }
+
+
+
+/* 메인 화면 로고 중앙 정렬 */
+.main-logo {
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    margin: 30px 0 15px;
+    padding: 0;
+}
+
+.main-logo img {
+    display: block;
+    width: 100%;
+    max-width: 400px;
+    height: auto;
+    margin: 0 auto;
+    padding: 0;
+    object-fit: contain;
+}
