@@ -171,3 +171,21 @@ button.gbin:not(:disabled) { cursor: pointer; }
 .notice { background: #3a2f12; border: 1px solid #6b5518; color: #f3d98a; padding: 10px 12px; border-radius: 10px; font-size: 14px; }
 .rules p + p { margin-top: 6px; }
 .rules ul { margin: 4px 0 0; padding-left: 20px; line-height: 1.6; font-size: 14px; }
+
+
+
+/* 데블스 플랜 메인 로고 */
+.main-logo {
+    text-align: center;
+    margin: 30px auto;
+    padding: 0;
+}
+
+.main-logo img {
+    display: block;
+    width: 100%;
+    max-width: 550px;
+    height: auto;
+    margin: 0 auto;
+    object-fit: contain;
+}
