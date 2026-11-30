@@ -211,3 +211,264 @@ button.gbin:not(:disabled) { cursor: pointer; }
     padding: 0;
     object-fit: contain;
 }
+
+/* =================================
+   THE DEVIL'S PLAN - PREMIUM THEME
+   ================================= */
+
+@font-face {
+    font-family: 'MaruBuri';
+    src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_20-10@1.0/MaruBuri-Regular.woff') format('woff');
+    font-weight: 400;
+    font-display: swap;
+}
+
+:root {
+    --gold: #b49a66;
+    --gold-light: #e4d1a6;
+    --gold-dark: #635234;
+    --dark: #0b0a08;
+}
+
+/* 전체 배경 및 글꼴 */
+html, body {
+    background: #0b0a08;
+    color: #d9cdb8;
+    font-family: 'MaruBuri', '궁서', Batang, serif !important;
+    letter-spacing: 0.5px;
+}
+
+body {
+    background:
+        radial-gradient(
+            ellipse at 50% 20%,
+            #292218 0%,
+            #11100d 40%,
+            #080807 100%
+        );
+    background-attachment: fixed;
+}
+
+button, input, select, textarea {
+    font-family: inherit !important;
+}
+
+/* 전체 화면 */
+#app {
+    max-width: 540px;
+    margin: 0 auto;
+    padding: 30px 24px;
+    gap: 18px;
+}
+
+/* 메인 화면만 중앙 배치 */
+#app:has(.main-logo) {
+    justify-content: center;
+}
+
+/* 로고 */
+.main-logo {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 100%;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 0 12px !important;
+    padding: 0 !important;
+}
+
+.main-logo img {
+    display: block;
+    width: 100%;
+    max-width: 460px;
+    height: auto !important;
+    margin: 0 auto;
+    padding: 0;
+    object-fit: contain;
+    filter: drop-shadow(
+        0 5px 16px rgba(180,154,102,0.18)
+    );
+}
+
+/* 제목 */
+h1, h2, h3 {
+    font-family: 'MaruBuri', '궁서', Batang, serif;
+    color: #dcc79c;
+    font-weight: 700;
+    letter-spacing: 2px;
+}
+
+h2 {
+    padding-bottom: 12px;
+    border-bottom: 1px solid #635234;
+}
+
+/* 메뉴 및 정보 상자 */
+.card-box {
+    background: rgba(18,16,12,0.85);
+    border: 1px solid #635234;
+    border-radius: 0 !important;
+    padding: 18px;
+    gap: 14px;
+    box-shadow:
+        inset 0 0 0 4px #100e0a,
+        inset 0 0 0 5px #30271b,
+        0 8px 30px rgba(0,0,0,0.4);
+}
+
+/* 메인 메뉴 외부 상자 제거 */
+#app:has(.main-logo) .card-box {
+    background: transparent;
+    border: none;
+    padding: 8px 0;
+    box-shadow: none;
+    gap: 16px;
+}
+
+/* 고급스러운 직각 버튼 */
+.btn,
+.btn.secondary {
+    position: relative;
+    min-height: 62px;
+    padding: 16px 24px;
+    border: 1px solid #806b45;
+    border-radius: 0 !important;
+    background: linear-gradient(
+        135deg, #201c15, #100f0c
+    );
+    color: #d8c49b;
+    font-family: inherit !important;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    box-shadow:
+        inset 0 0 0 4px #100e0b,
+        inset 0 0 0 5px #4d402b;
+    transition:
+        background 0.25s,
+        border-color 0.25s,
+        box-shadow 0.25s,
+        color 0.25s;
+}
+
+/* 메인 메뉴 양끝 금색 장식 */
+#app:has(.main-logo) .btn::before,
+#app:has(.main-logo) .btn::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    background: #9d8354;
+    transform: translateY(-50%) rotate(45deg);
+}
+
+#app:has(.main-logo) .btn::before {
+    left: 17px;
+}
+
+#app:has(.main-logo) .btn::after {
+    right: 17px;
+}
+
+/* 첫 번째 메뉴 강조 */
+#app:has(.main-logo) .btn:first-child {
+    background: linear-gradient(
+        135deg, #382b19, #1c160e
+    );
+    border-color: #b49a66;
+    color: #f0d9a5;
+}
+
+/* 마우스를 올렸을 때 */
+.btn:not(:disabled):hover {
+    background: linear-gradient(
+        135deg, #49371e, #241b10
+    );
+    border-color: #e4c58b;
+    color: #fff0ce;
+    box-shadow:
+        inset 0 0 0 4px #1b150c,
+        inset 0 0 0 5px #ad9058,
+        0 0 20px rgba(180,154,102,0.18);
+}
+
+.btn:active {
+    transform: scale(0.985);
+}
+
+.btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.btn.danger {
+    background: #321614;
+    border-color: #875348;
+    color: #e5b7a5;
+}
+
+/* 설명 문구 */
+.sub {
+    font-size: 14px;
+    color: #b6a88e;
+    line-height: 1.9;
+    letter-spacing: 1px;
+    text-align: center;
+}
+
+.muted {
+    color: #8e8068;
+    font-size: 12px;
+    line-height: 1.8;
+}
+
+/* 입력창 및 선택 버튼 */
+input[type=text],
+.seg button {
+    background: #15120e;
+    color: #d8c49b;
+    border: 1px solid #635234;
+    border-radius: 0 !important;
+}
+
+.seg button.on {
+    background: #b49a66;
+    color: #100d08;
+    border-color: #e4d1a6;
+}
+
+.pill {
+    border-radius: 0 !important;
+    border: 1px solid #635234;
+    background: #211b12;
+}
+
+/* 타이머 */
+.timer {
+    color: #dfc58f;
+    font-family: Georgia, serif;
+    letter-spacing: 3px;
+}
+
+.timer.low {
+    color: #db5959;
+}
+
+/* 모바일 대응 */
+@media (max-width: 480px) {
+    #app {
+        padding: 24px 18px;
+    }
+
+    .btn,
+    .btn.secondary {
+        font-size: 15px;
+        letter-spacing: 0.5px;
+    }
+
+    .main-logo img {
+        max-width: 380px;
+    }
+}
