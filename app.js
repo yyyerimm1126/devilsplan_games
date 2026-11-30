@@ -32,26 +32,27 @@
   }
 
   /* ---------- 홈 / 규칙 / 설정 ---------- */
+
   function home() {
     show(`
-<h1 class="main-logo">
-    <img src="./logo.png" alt="데블스 플랜">
-</h1>
+      <h1 class="main-logo">
+        <img src="./logo.png" alt="데블스 플랜">
+      </h1>
 
-<p class="sub">
-    보이는 것이 전부는 아닙니다.<br>
-    당신은 어디까지 내다볼 수 있습니까?
-</p>
-</p>
+      <p class="sub main-slogan">
+        보이는 것이 전부는 아닙니다.<br>
+        당신은 어디까지 내다볼 수 있습니까?
+      </p>
+
       <div class="card-box">
         <button class="btn" data-act="setup">혼자 연습 (나 + AI)</button>
         <button class="btn secondary" data-act="practiceMenu">게임 하나만 연습</button>
         <button class="btn secondary" data-act="rules">규칙 보기</button>
         <button class="btn secondary" disabled>방 만들기 / 입장 (준비 중)</button>
       </div>
-      <p class="muted center">현재 구현: 탈락제 + 4개 게임(기억포커·비밀 코드 해독·무거운 13·벽바둑)</p>
     `);
   }
+
 
   function rules() {
     show(`
