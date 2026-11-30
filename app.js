@@ -37,7 +37,12 @@
 <h1 class="main-logo">
     <img src="./logo.png" alt="데블스 플랜">
 </h1>
-      <p class="sub">친구들과 겨뤄 매 판 꼴찌가 탈락!<br>마지막 1명이 우승합니다.</p>
+
+<p class="sub">
+    보이는 것이 전부는 아닙니다.<br>
+    당신은 어디까지 내다볼 수 있습니까?
+</p>
+</p>
       <div class="card-box">
         <button class="btn" data-act="setup">혼자 연습 (나 + AI)</button>
         <button class="btn secondary" data-act="practiceMenu">게임 하나만 연습</button>
