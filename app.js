@@ -34,7 +34,9 @@
   /* ---------- 홈 / 규칙 / 설정 ---------- */
   function home() {
     show(`
-      <h1>탈락제 게임</h1>
+<h1 class="main-logo">
+    <img src="./logo.png" alt="데블스 플랜">
+</h1>
       <p class="sub">친구들과 겨뤄 매 판 꼴찌가 탈락!<br>마지막 1명이 우승합니다.</p>
       <div class="card-box">
         <button class="btn" data-act="setup">혼자 연습 (나 + AI)</button>
