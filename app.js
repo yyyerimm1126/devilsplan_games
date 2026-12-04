@@ -40,9 +40,31 @@
   }
 
   /* ---------- 카드 표시 ---------- */
+  // 트럼프 카드: 코드로 그린 카드(핍) 위에 cards/ 폴더의 CC0 이미지(Dmitry Fomin, Wikimedia Commons)를 덮는다.
+  // 이미지가 없거나 못 불러오면 이미지를 지우고 코드로 그린 카드가 그대로 보인다.
+  const PIP_POS = (() => {
+    const L = 28, C = 50, R = 72;
+    const six = [[L, 12], [R, 12], [L, 50], [R, 50], [L, 88], [R, 88]];
+    const four = [[L, 12], [R, 12], [L, 88], [R, 88]];
+    const eight = [[L, 12], [R, 12], [L, 37], [R, 37], [L, 63], [R, 63], [L, 88], [R, 88]];
+    return {
+      2: [[C, 12], [C, 88]], 3: [[C, 12], [C, 50], [C, 88]], 4: four, 5: four.concat([[C, 50]]),
+      6: six, 7: six.concat([[C, 31]]), 8: six.concat([[C, 31], [C, 69]]),
+      9: eight.concat([[C, 50]]), 10: eight.concat([[C, 25], [C, 75]]),
+    };
+  })();
+  const RANK_FILE = { 11: 'jack', 12: 'queen', 13: 'king', 14: 'ace' };
+  const SUIT_FILE = { '♠': 'spades', '♥': 'hearts', '♦': 'diamonds', '♣': 'clubs' };
   function cardHtml(c, cls) {
     const red = c.suit === '♥' || c.suit === '♦';
-    return `<div class="pcard ${red ? 'red' : ''} ${cls || ''}"><span class="r">${Poker.label(c.rank)}</span><span class="s">${c.suit}</span></div>`;
+    const lb = Poker.label(c.rank);
+    let body;
+    if (c.rank === 14) body = `<span class="ace">${c.suit}</span>`;
+    else if (c.rank >= 11) body = `<span class="court"><b>${lb}</b><i>${c.suit}</i></span>`;
+    else body = PIP_POS[c.rank].map(([x, y]) => `<i class="${y > 50 ? 'f' : ''}" style="left:${x}%;top:${y}%">${c.suit}</i>`).join('');
+    const idx = `<b>${lb}</b><i>${c.suit}</i>`;
+    const file = `cards/${RANK_FILE[c.rank] || c.rank}_of_${SUIT_FILE[c.suit]}.svg`;
+    return `<div class="pcard face ${red ? 'red' : ''} ${cls || ''}"><span class="ci">${idx}</span><span class="ci br">${idx}</span><div class="pips">${body}</div><img class="cimg" src="${file}" alt="" draggable="false" onerror="this.remove()"></div>`;
   }
 
   /* ---------- 홈 / 규칙 / 설정 ---------- */

@@ -1,0 +1,4 @@
+Playing card images: "English pattern playing cards" by Dmitry Fomin (Wikimedia Commons).
+https://commons.wikimedia.org/wiki/Category:SVG_English_pattern_playing_cards
+License: CC0 1.0 Universal (public domain dedication).
+File names: <rank>_of_<suit>.svg  (rank: 2-10, jack, queen, king, ace / suit: clubs, diamonds, hearts, spades)

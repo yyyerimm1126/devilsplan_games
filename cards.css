@@ -1,0 +1,35 @@
+/* 기억포커 트럼프 카드: 앞면(핍/그림 카드 틀) + 뒷면(검정/흰 무늬) */
+.pcard { container-type: inline-size; background: #fdfdf8; border: 1px solid #c9c9c0; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.35); font-family: Georgia, "Times New Roman", serif; color: #14141a; display: block; overflow: hidden; }
+.pcard.red { color: #cf2230; }
+.pcard.face { padding: 0; }
+.pcard .ci { position: absolute; left: 7cqw; top: 5cqw; display: flex; flex-direction: column; align-items: center; line-height: 1; gap: 1cqw; }
+.pcard .ci b { font-size: 22cqw; font-weight: 700; letter-spacing: -1px; }
+.pcard .ci i { font-style: normal; font-size: 19cqw; }
+.pcard .ci.br { left: auto; top: auto; right: 7cqw; bottom: 5cqw; transform: rotate(180deg); }
+.pcard .pips { position: absolute; left: 27%; right: 27%; top: 9%; bottom: 9%; }
+.pcard .pips i { position: absolute; transform: translate(-50%, -50%); font-style: normal; font-size: 21cqw; line-height: 1; }
+.pcard .pips i.f { transform: translate(-50%, -50%) rotate(180deg); }
+.pcard .pips .ace { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 62cqw; line-height: 1; }
+.pcard .pips .court { position: absolute; inset: 0 -14%; border: 1px solid currentColor; border-radius: 3px; background: linear-gradient(135deg, #f2d98a 0 48%, #e3b94e 48% 100%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2cqw; }
+.pcard .pips .court::after { content: ""; position: absolute; inset: 3cqw; border: 1px solid rgba(0,0,0,0.25); border-radius: 2px; }
+.pcard .pips .court b { font-size: 44cqw; line-height: 1; font-weight: 700; position: relative; z-index: 1; }
+.pcard .pips .court i { font-style: normal; font-size: 26cqw; line-height: 1; position: relative; z-index: 1; }
+.pcard.sm .ci b { font-size: 30cqw; }
+.pcard.sm .ci i { font-size: 22cqw; }
+.pcard.sm .pips { left: 20%; right: 20%; }
+.pcard.sm .pips i { font-size: 26cqw; }
+.pcard.hit { border-color: #e8b93c; box-shadow: 0 0 0 3px rgba(232, 185, 60, 0.6); }
+
+/* 뒷면: 검정 바탕 + 흰 테두리 + 마름모 격자 + 가운데 메달 */
+.pcard.back { background: #fdfdf8; border-color: #c9c9c0; color: transparent; position: relative; }
+.pcard.back::before { content: ""; position: absolute; inset: 6% 7%; background: #101012; border: 1px solid #101012; outline: 1px solid #fdfdf8; outline-offset: -3px; }
+.pcard.back::after { content: ""; position: absolute; inset: 14% 15%; background:
+  radial-gradient(circle at 50% 50%, #101012 0 9%, #fdfdf8 9.5% 11.5%, #101012 12% 16%, transparent 16.5%),
+  repeating-linear-gradient(45deg, transparent 0 7px, rgba(253,253,248,0.9) 7px 8px),
+  repeating-linear-gradient(-45deg, transparent 0 7px, rgba(253,253,248,0.9) 7px 8px);
+  background-color: #1b1b20; border: 1px solid #fdfdf8; }
+.pcard.back.pick { border-color: #e8b93c; box-shadow: 0 0 0 3px rgba(232, 185, 60, 0.6); }
+.pcard.back.pick::after { content: attr(data-n); color: #e8b93c; font-size: 26px; font-weight: 800; display: flex; align-items: center; justify-content: center; text-shadow: 0 0 6px #000, 0 0 3px #000; }
+
+/* 이미지 카드 (cards/ 폴더, CC0): 코드 카드 위에 덮는다 */
+.pcard .cimg { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); display: block; user-select: none; pointer-events: none; z-index: 2; }
