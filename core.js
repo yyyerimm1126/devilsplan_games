@@ -41,16 +41,33 @@
     return a;
   }
 
-  const AI_NAMES = ['AI 알파', 'AI 베타', 'AI 감마', 'AI 델타', 'AI 엡실론', 'AI 제타', 'AI 에타', 'AI 세타'];
+  const AI_NAMES = ['서출구', '스텔라장', '오현민', '유리사', '장동민', '재재', '정원영', '정현규', '존박', '하석진', '현경렬', '홍진호'];
+  // 난이도(하/중/상) → AI 기억 확률 범위. (게임별 쉬움/보통/어려움 기준은 0.78 / 0.88)
+  const AI_LEVELS = {
+    low: { label: '하', min: 0.6, max: 0.72 },
+    mid: { label: '중', min: 0.79, max: 0.86 },
+    high: { label: '상', min: 0.9, max: 0.96 },
+  };
+  function aiMemory(level) {
+    const l = AI_LEVELS[level] || AI_LEVELS.mid;
+    return l.min + Math.random() * (l.max - l.min);
+  }
+  // 이름이 겹치지 않는 AI n명 (이름 무작위, 난이도 기본 '중')
+  function randomAIs(n) {
+    return shuffle(AI_NAMES).slice(0, n).map((name) => ({ name, level: 'mid' }));
+  }
 
-  function createState(humanName, totalPlayers, totalRounds) {
+  function createState(humanName, totalPlayers, totalRounds, aiConf) {
     const players = [{ id: 'p0', name: humanName, isAI: false, alive: true, history: [], elimRound: null, elimPos: null }];
+    const conf = (aiConf && aiConf.length ? aiConf : randomAIs(totalPlayers - 1)).slice();
     for (let i = 1; i < totalPlayers; i++) {
+      const ai = conf[i - 1] || randomAIs(1)[0];
       players.push({
         id: 'p' + i,
-        name: AI_NAMES[i - 1],
+        name: ai.name,
+        level: ai.level || 'mid',
         isAI: true,
-        memory: 0.7 + Math.random() * 0.25, // 기억 확률(70~95%)
+        memory: aiMemory(ai.level), // 기억 확률 (난이도에 따라 결정)
         alive: true,
         history: [],
         elimRound: null,
@@ -158,6 +175,6 @@
     return alive.concat(dead).map((p, i) => ({ id: p.id, name: p.name, rank: i + 1, elimRound: p.elimRound }));
   }
 
-  root.Core = { GAMES, dropCount, plan, roundsRange, shuffle, createState, alivePlayers, pickGame, resolveRound, finalStandings, cmpKeyDesc };
+  root.Core = { AI_NAMES, AI_LEVELS, aiMemory, randomAIs, GAMES, dropCount, plan, roundsRange, shuffle, createState, alivePlayers, pickGame, resolveRound, finalStandings, cmpKeyDesc };
   if (typeof module !== 'undefined') module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
