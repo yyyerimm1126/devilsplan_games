@@ -34,6 +34,7 @@
   /* ---------- 홈 / 규칙 / 설정 ---------- */
 
   function home() {
+    netReset();
     show(`
       <h1 class="main-logo">
         <img src="./logo.png" alt="데블스 플랜">
@@ -58,8 +59,6 @@
   // 영문 대문자 + 숫자 4자리 (헷갈리는 O/0, I/1/L 제외). 글자와 숫자가 둘 다 들어가게 만든다. 예: DJ43, 3GH4
   const ROOM_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
   const ROOM_DIGITS = '23456789';
-  let room = null; // { code }
-
   function makeRoomCode() {
     const pick = (s) => s[Math.floor(Math.random() * s.length)];
     const chars = [pick(ROOM_LETTERS), pick(ROOM_DIGITS)];
@@ -69,27 +68,129 @@
   const isRoomCode = (s) => /^[A-Z0-9]{4}$/.test(s);
   const roomLink = (code) => `${location.origin}${location.pathname}?room=${code}`;
 
-  function roomScreen() {
-    const link = roomLink(room.code);
+  /* ---------- 온라인 방 (PeerJS: 방장 브라우저가 서버 역할) ---------- */
+  const NET_PREFIX = 'dvp26-';
+  const MAX_ROOM = 8;
+  const net = { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null };
+  let ol = null; // 온라인 기억포커 진행 상태
+
+  const myName = () => {
+    const n = (setup.name || '').trim();
+    return n && n !== '나' ? n.slice(0, 8) : '';
+  };
+  const cleanName = (n) => String(n || '').trim().slice(0, 8) || '참가자';
+  const send = (conn, m) => { try { conn.send(m); } catch (e) { /* 연결 끊김 */ } };
+  const broadcast = (m) => Object.values(net.conns).forEach((c) => send(c, m));
+
+  function netReset() {
+    const { peer, hostConn, conns } = net;
+    Object.assign(net, { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null });
+    ol = null;
+    Object.values(conns).forEach((c) => { try { c.close(); } catch (e) { /* ignore */ } });
+    if (hostConn) { try { hostConn.close(); } catch (e) { /* ignore */ } }
+    if (peer) { try { peer.destroy(); } catch (e) { /* ignore */ } }
+  }
+
+  function nameField() {
+    return `<label class="field">내 이름
+      <input type="text" id="nameInput" maxlength="8" value="${esc(myName())}" placeholder="이름 (8자까지)" autocomplete="off">
+    </label>`;
+  }
+
+  /* 방 만들기: 이름 입력 → 방 생성 */
+  function createRoomScreen(err) {
     show(`
-      <h2>방이 만들어졌어요</h2>
+      <h2>방 만들기</h2>
       <div class="card-box">
-        <p class="sub">방 번호</p>
-        <div class="room-code">${room.code}</div>
-        <p class="sub">친구에게 방 번호나 아래 링크를 보내 주세요.</p>
-        <input type="text" id="roomLinkInput" value="${esc(link)}" readonly onclick="this.select()">
-        <button class="btn secondary" data-act="copyRoom" data-v="${room.code}">방 번호 복사</button>
-        <button class="btn secondary" data-act="copyRoom" data-v="${esc(link)}">링크 복사</button>
-        <p class="notice">친구와 실제로 같이 플레이하는 기능은 준비 중입니다.</p>
+        ${nameField()}
+        ${err ? `<p class="notice">${esc(err)}</p>` : ''}
+        <button class="btn" data-act="createRoomGo">방 만들기</button>
       </div>
       <button class="btn secondary" data-act="home">돌아가기</button>
     `);
   }
 
+  function hostCreate(tries) {
+    if (!window.Peer) return createRoomScreen('온라인 연결 모듈을 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.');
+    netReset();
+    const code = makeRoomCode();
+    const peer = new window.Peer(NET_PREFIX + code);
+    Object.assign(net, { peer, role: 'host', code, myId: 'h', players: [{ id: 'h', name: cleanName(myName() || '방장') }] });
+    show('<p class="sub center">방을 만드는 중…</p>');
+    peer.on('open', () => { if (net.peer === peer) lobbyScreen(); });
+    peer.on('error', (err) => {
+      if (net.peer !== peer) return;
+      if (err.type === 'unavailable-id' && tries < 5) return hostCreate(tries + 1);
+      netReset();
+      createRoomScreen('방을 만들지 못했어요. 잠시 후 다시 시도해 주세요.');
+    });
+    peer.on('disconnected', () => { if (net.peer === peer && !peer.destroyed) { try { peer.reconnect(); } catch (e) { /* ignore */ } } });
+    peer.on('connection', onGuestConn);
+  }
+
+  function onGuestConn(conn) {
+    let gid = null;
+    conn.on('data', (m) => {
+      if (net.role !== 'host' || !m) return;
+      if (m.t === 'hello') {
+        if (gid) return;
+        if (net.phase !== 'lobby') return send(conn, { t: 'reject', reason: '이미 게임이 진행 중이에요.' });
+        if (net.players.length >= MAX_ROOM) return send(conn, { t: 'reject', reason: `방이 가득 찼어요 (최대 ${MAX_ROOM}명).` });
+        gid = 'g' + ++net.seq;
+        net.conns[gid] = conn;
+        net.players.push({ id: gid, name: cleanName(m.name) });
+        send(conn, { t: 'welcome', id: gid });
+        broadcastLobby();
+      } else if (gid && m.t === 'submit') hostOnSubmit(gid, m);
+    });
+    conn.on('close', () => { if (gid) removeGuest(gid); });
+  }
+
+  function removeGuest(gid) {
+    if (net.role !== 'host' || !net.conns[gid]) return;
+    delete net.conns[gid];
+    net.players = net.players.filter((p) => p.id !== gid);
+    if (net.phase === 'lobby') broadcastLobby();
+    else hostMaybeFinish();
+  }
+
+  function broadcastLobby() {
+    broadcast({ t: 'lobby', players: net.players });
+    if (net.role === 'host' && net.phase === 'lobby') lobbyScreen();
+  }
+
+  function lobbyScreen() {
+    const host = net.role === 'host';
+    const link = roomLink(net.code);
+    const rows = net.players
+      .map((p, i) => `<div class="row ${p.id === net.myId ? 'me' : ''}"><span class="rk">${i + 1}</span><span class="nm">${esc(p.name)}</span>${p.id === 'h' ? '<span class="meta">방장</span>' : ''}</div>`)
+      .join('');
+    show(`
+      <h2>대기실</h2>
+      <div class="card-box">
+        <p class="sub">방 번호</p>
+        <div class="room-code">${net.code}</div>
+        <input type="text" id="roomLinkInput" value="${esc(link)}" readonly onclick="this.select()">
+        <button class="btn secondary" data-act="copyRoom" data-v="${net.code}">방 번호 복사</button>
+        <button class="btn secondary" data-act="copyRoom" data-v="${esc(link)}">링크 복사</button>
+      </div>
+      <div class="card-box">
+        <h3>참가자 (${net.players.length}/${MAX_ROOM})</h3>
+        <div class="list">${rows}</div>
+      </div>
+      ${host
+        ? `<button class="btn" data-act="netStart" ${net.players.length >= 2 ? '' : 'disabled'}>${net.players.length >= 2 ? '기억포커 시작' : '2명 이상 모이면 시작할 수 있어요'}</button>`
+        : '<p class="sub center">방장이 시작하기를 기다리는 중…</p>'}
+      <button class="btn secondary" data-act="netLeave">나가기</button>
+    `);
+  }
+
+  /* 방 코드 입력: 이름 + 방 번호 → 접속 */
   function joinScreen(code, err) {
     show(`
       <h2>방 코드 입력</h2>
       <div class="card-box">
+        ${nameField()}
         <label class="field">방 번호 (영문 + 숫자 4자리)
           <input type="text" id="roomInput" class="room-input" maxlength="4" value="${esc(code || '')}" autocomplete="off" autocapitalize="characters" placeholder="DJ43">
         </label>
@@ -100,18 +201,225 @@
     `);
   }
 
-  function joinedScreen(code) {
-    room = { code };
+  function leftScreen(msg) {
     show(`
-      <h2>방 ${code}</h2>
-      <div class="card-box">
-        <div class="room-code">${code}</div>
-        <p class="notice">방 입장 기능은 준비 중입니다. 지금은 방 번호 형식만 확인합니다.</p>
-      </div>
-      <button class="btn secondary" data-act="home">돌아가기</button>
+      <h2>방에서 나왔어요</h2>
+      <div class="card-box"><p class="notice">${esc(msg)}</p></div>
+      <button class="btn" data-act="home">홈으로</button>
     `);
   }
 
+  function guestJoin(code) {
+    if (!window.Peer) return joinScreen(code, '온라인 연결 모듈을 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.');
+    netReset();
+    const peer = new window.Peer();
+    Object.assign(net, { peer, role: 'guest', code });
+    show('<p class="sub center">방에 접속하는 중…</p>');
+    let joined = false;
+    const fail = (msg) => {
+      if (net.peer !== peer) return;
+      clearTimeout(timer);
+      netReset();
+      if (joined) leftScreen(msg);
+      else joinScreen(code, msg);
+    };
+    const timer = setTimeout(() => fail('연결 시간이 초과됐어요. 방 번호를 확인하거나 다시 시도해 주세요.'), 15000);
+    peer.on('error', (err) => fail(err.type === 'peer-unavailable' ? '해당 방을 찾을 수 없어요. 방 번호를 확인해 주세요.' : '연결에 실패했어요. 다시 시도해 주세요.'));
+    peer.on('open', () => {
+      if (net.peer !== peer) return;
+      const conn = peer.connect(NET_PREFIX + code, { reliable: true });
+      net.hostConn = conn;
+      conn.on('open', () => send(conn, { t: 'hello', name: cleanName(myName() || '참가자') }));
+      conn.on('data', (m) => {
+        if (net.peer !== peer || !m) return;
+        if (m.t === 'welcome') { joined = true; clearTimeout(timer); net.myId = m.id; }
+        else if (m.t === 'reject') fail(m.reason || '입장할 수 없어요.');
+        else guestOnMsg(m);
+      });
+      conn.on('close', () => fail('방장과의 연결이 끊겼어요.'));
+    });
+  }
+
+  function guestOnMsg(m) {
+    if (m.t === 'lobby') {
+      net.players = m.players;
+      net.phase = 'lobby';
+      ol = null;
+      lobbyScreen();
+    } else if (m.t === 'start') {
+      net.phase = 'playing';
+      net.players = m.players;
+      runPokerOnline(m.dealt, m.players);
+    } else if (m.t === 'progress') {
+      if (ol) { ol.done = new Set(m.done); olRefresh(); }
+    } else if (m.t === 'result') olResult(m.results);
+  }
+
+  /* ---------- 온라인 기억포커 ---------- */
+  function hostStart() {
+    if (net.role !== 'host' || net.phase !== 'lobby' || net.players.length < 2) return;
+    net.phase = 'playing';
+    const dealt = Poker.deal();
+    const players = net.players.map((p) => ({ id: p.id, name: p.name }));
+    net.game = { dealt, players, subs: {}, finished: false, hard: Date.now() + 20000 + 30000 + 6000 };
+    broadcast({ t: 'start', game: 'memorypoker', dealt, players });
+    runPokerOnline(dealt, players);
+  }
+
+  function hostOnSubmit(gid, m) {
+    const g = net.game;
+    if (!g || g.finished || g.subs[gid]) return;
+    const p = m.picks;
+    if (!Array.isArray(p) || p.length !== 2 || p[0] === p[1] || !p.every((i) => Number.isInteger(i) && i >= 0 && i < 16)) return;
+    g.subs[gid] = { picks: p.slice(), t: Math.min(60, Math.max(0, +m.sec || 0)) };
+    hostProgress();
+  }
+
+  function hostProgress() {
+    const g = net.game;
+    if (!g) return;
+    const done = Object.keys(g.subs);
+    broadcast({ t: 'progress', done });
+    if (ol) { ol.done = new Set(done); olRefresh(); }
+    hostMaybeFinish();
+  }
+
+  function hostMaybeFinish() {
+    const g = net.game;
+    if (!g || g.finished) return;
+    const connected = g.players.filter((p) => p.id === 'h' || net.conns[p.id]);
+    if (connected.every((p) => g.subs[p.id])) hostFinish();
+  }
+
+  function hostFinish() {
+    const g = net.game;
+    if (!g || g.finished) return;
+    g.finished = true;
+    const list = g.players.map((p) => {
+      const s = g.subs[p.id];
+      if (!s) return { id: p.id, name: p.name, picks: null, hand: null, key: null, t: 999 };
+      const h = Poker.handFor(g.dealt, s.picks);
+      return { id: p.id, name: p.name, picks: s.picks, hand: h.name, key: h.key, t: s.t };
+    });
+    list.sort((a, b) => (a.key && b.key ? Poker.cmpKey(b.key, a.key) || a.t - b.t : a.key ? -1 : b.key ? 1 : 0));
+    const results = list.map((r, i) => ({ id: r.id, name: r.name, picks: r.picks, hand: r.hand, rank: i + 1 }));
+    broadcast({ t: 'result', results });
+    olResult(results);
+  }
+
+  function runPokerOnline(dealt, players) {
+    stopTicker();
+    ol = { dealt, players, phase: 'memorize', deadline: Date.now() + 20000, selStart: 0, myPicks: [], submitted: false, done: new Set() };
+    olRefresh();
+    ticker = setInterval(olTick, 250);
+  }
+
+  const olSec = () => Math.max(0, Math.ceil((ol.deadline - Date.now()) / 1000));
+  const olTimer = () => `<div class="timer ${olSec() <= 5 ? 'low' : ''}" id="timer">${olSec()}</div>`;
+  const olHeader = (t) => `<div class="topbar"><span class="pill">온라인 · ${net.players.length}명</span><span class="pill">${t}</span></div>`;
+
+  function olRefresh() {
+    if (!ol) return;
+    if (ol.phase === 'memorize') {
+      $app.innerHTML = `
+        ${olHeader('기억포커 · 암기')}
+        <p class="sub">카드 16장을 외우세요!</p>
+        ${olTimer()}
+        <div class="grid4">${ol.dealt.grid.map((c) => cardHtml(c)).join('')}</div>
+        <button class="btn secondary" data-act="olSkipMem">다 외웠어요</button>`;
+    } else if (ol.phase === 'select') {
+      const cells = ol.dealt.grid
+        .map((_, i) => {
+          const k = ol.myPicks.indexOf(i);
+          return `<button class="pcard back ${k >= 0 ? 'pick' : ''}" ${k >= 0 ? `data-n="${k + 1}"` : ''} data-act="olPick" data-i="${i}" ${ol.submitted ? 'disabled' : ''}>.</button>`;
+        })
+        .join('');
+      const status = ol.players.map((p) => `<span class="pill ${ol.done.has(p.id) ? 'ok' : ''}">${esc(p.name)} ${ol.done.has(p.id) ? '✓' : '…'}</span>`).join('');
+      const action = ol.submitted
+        ? '<button class="btn secondary" disabled>제출 완료 · 다른 참가자 대기 중</button>'
+        : `<button class="btn" data-act="olSubmit" ${ol.myPicks.length === 2 ? '' : 'disabled'}>선택 제출 (${ol.myPicks.length}/2)</button>`;
+      $app.innerHTML = `
+        ${olHeader('기억포커 · 선택')}
+        <p class="sub">공유 카드 3장 + 내가 고른 2장으로 족보를 겨룹니다.</p>
+        ${olTimer()}
+        <div class="shared">${ol.dealt.shared.map((c) => cardHtml(c)).join('')}</div>
+        <div class="grid4">${cells}</div>
+        ${action}
+        <div class="seg" style="gap:6px">${status}</div>`;
+    }
+    window.scrollTo(0, 0);
+  }
+
+  function olToSelect() {
+    ol.phase = 'select';
+    ol.selStart = Date.now();
+    ol.deadline = ol.selStart + 30000;
+    olRefresh();
+  }
+
+  function olSubmit(auto) {
+    if (!ol || ol.phase !== 'select' || ol.submitted) return;
+    if (ol.myPicks.length !== 2) {
+      if (!auto) return;
+      ol.submitted = true; // 시간 초과: 미제출 처리
+      return olRefresh();
+    }
+    ol.submitted = true;
+    const picks = ol.myPicks.slice();
+    const sec = (Date.now() - ol.selStart) / 1000;
+    if (net.role === 'host') {
+      net.game.subs.h = { picks, t: sec };
+      hostProgress();
+    } else {
+      ol.done.add(net.myId);
+      send(net.hostConn, { t: 'submit', picks, sec });
+      olRefresh();
+    }
+  }
+
+  function olTick() {
+    if (!ol) return;
+    const t = document.getElementById('timer');
+    if (t) {
+      t.textContent = olSec();
+      t.classList.toggle('low', olSec() <= 5);
+    }
+    if (ol.phase === 'memorize' && Date.now() >= ol.deadline) olToSelect();
+    else if (ol.phase === 'select' && !ol.submitted && Date.now() >= ol.deadline) olSubmit(true);
+    if (net.role === 'host' && net.game && Date.now() >= net.game.hard) hostFinish();
+  }
+
+  function olResult(results) {
+    stopTicker();
+    const dealt = ol && ol.dealt ? ol.dealt : null;
+    if (!dealt) return;
+    ol.phase = 'result';
+    const mine = (results.find((r) => r.id === net.myId) || {}).picks || [];
+    const winner = results[0];
+    const rows = results
+      .map((r) => `<div class="row ${r.id === net.myId ? 'me' : ''}">
+        <span class="rk">${r.rank}</span>
+        <span class="nm">${esc(r.name)}</span>
+        ${r.picks ? `<span class="cards">${r.picks.map((i) => cardHtml(dealt.grid[i], 'sm')).join('')}</span><span class="meta">${r.hand}</span>` : '<span class="meta">미제출</span>'}
+      </div>`)
+      .join('');
+    show(`
+      <div class="topbar"><span class="pill">기억포커 결과</span></div>
+      <div class="center"><div class="big-emoji">${winner.id === net.myId ? '🏆' : '🎮'}</div>
+        <p class="sub">${winner.picks ? `${esc(winner.name)} 우승${winner.id === net.myId ? '!' : ''}` : '모두 미제출'}</p></div>
+      <div class="card-box">
+        <h3>공유 카드</h3>
+        <div class="shared">${dealt.shared.map((c) => cardHtml(c)).join('')}</div>
+        <h3>정답 격자</h3>
+        <div class="grid4">${dealt.grid.map((c, i) => cardHtml(c, mine.includes(i) ? 'hit' : '')).join('')}</div>
+      </div>
+      <div class="card-box"><h3>순위</h3><div class="list">${rows}</div></div>
+      ${net.role === 'host'
+        ? '<button class="btn" data-act="netBackLobby">대기실로</button>'
+        : '<p class="sub center">방장이 대기실로 돌아가기를 기다리는 중…</p>'}
+      <button class="btn secondary" data-act="netLeave">나가기</button>
+    `);
+  }
 
   function rules() {
     show(`
@@ -1840,17 +2148,37 @@
   const A = {
     home,
     rules,
-    createRoom: () => {
-      room = { code: makeRoomCode() };
-      roomScreen();
-    },
+    createRoom: () => createRoomScreen(),
+    createRoomGo: () => hostCreate(0),
     joinMenu: () => joinScreen(''),
     joinRoom: () => {
       const input = document.getElementById('roomInput');
       const code = (input ? input.value : '').trim().toUpperCase();
       if (!isRoomCode(code)) return joinScreen(code, '방 번호는 영문과 숫자 4자리입니다. 예: DJ43');
-      joinedScreen(code);
+      guestJoin(code);
     },
+    netStart: hostStart,
+    netLeave: () => {
+      netReset();
+      home();
+    },
+    netBackLobby: () => {
+      if (net.role !== 'host') return;
+      net.phase = 'lobby';
+      net.game = null;
+      ol = null;
+      broadcastLobby();
+    },
+    olSkipMem: () => ol && ol.phase === 'memorize' && olToSelect(),
+    olPick: (el) => {
+      if (!ol || ol.phase !== 'select' || ol.submitted) return;
+      const i = +el.dataset.i;
+      const k = ol.myPicks.indexOf(i);
+      if (k >= 0) ol.myPicks.splice(k, 1);
+      else if (ol.myPicks.length < 2) ol.myPicks.push(i);
+      olRefresh();
+    },
+    olSubmit: () => olSubmit(false),
     copyRoom: (el) => {
       const text = el.dataset.v;
       const done = () => { el.textContent = '복사됨!'; };

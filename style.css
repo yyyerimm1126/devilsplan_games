@@ -553,3 +553,46 @@ input[type=text],
     font-weight: 500;
     letter-spacing: 1px;
 }
+
+/* ===== 큰 화면(PC)에서는 전체를 키움 ===== */
+@media (min-width: 900px) {
+    #app {
+        max-width: 720px;
+    }
+
+    #app .main-logo img {
+        max-width: 520px;
+    }
+
+    #app .main-slogan {
+        font-size: 21px;
+        margin-bottom: 36px !important;
+    }
+
+    #app:has(.main-logo) .card-box {
+        gap: 16px !important;
+    }
+
+    #app:has(.main-logo) .btn {
+        min-height: 76px;
+        font-size: 23px;
+    }
+
+    .btn {
+        font-size: 20px;
+    }
+
+    h2 {
+        font-size: 30px;
+    }
+
+    .sub {
+        font-size: 17px;
+    }
+
+    .room-code {
+        font-size: 72px;
+        letter-spacing: 16px;
+        padding-left: 16px;
+    }
+}
