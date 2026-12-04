@@ -18,6 +18,11 @@
   const me = () => S.players[0];
 
   let stepTimer = null;
+  let hsMounted = false; // HIT, STAY 화면이 떠 있는지
+  let hsSolo = null; // 혼자 연습 중인 엔진 { G, driver }
+  let hsFlashT = null;
+  const hsCfg = { mode: 'quick', n: 3, ai: Core.randomAIs(5) };
+  const hsSoloStop = () => { if (hsSolo) { hsSolo.driver.stop(); hsSolo = null; } };
   const clProofHandlers = {}; // 컬러 링크 증명 화면의 칸 입력 (게임 시작 시 연결)
   function stopTicker() {
     if (ticker) clearInterval(ticker);
@@ -27,6 +32,9 @@
   }
   function show(html) {
     stopTicker();
+    hsMounted = false;
+    if (window.HSUI) HSUI.stop();
+    hsSoloStop();
     $app.innerHTML = html;
     window.scrollTo(0, 0);
   }
@@ -77,8 +85,10 @@
   /* ---------- 온라인 방 (PeerJS: 방장 브라우저가 서버 역할) ---------- */
   const NET_PREFIX = 'dvp26-';
   const MAX_ROOM = 8;
-  const roomCfg = { max: 5, rounds: 3 }; // 방장이 정하는 방 설정 (최대 인원, 판 수)
-  const net = { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null, chat: [], draft: '', settings: { max: 5, rounds: 3 } };
+  const ONLINE_GAMES = ['memorypoker']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
+  // 방장이 정하는 방 설정: 최대 인원, 판 수, 게임 정하기(랜덤 / 판마다 직접 선택)
+  const roomCfg = { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament', hsMax: 5, hsMode: 'quick' };
+  const net = { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null, chat: [], draft: '', token: null, tokens: {}, hs: null, hsOver: false, settings: { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament' } };
   let ol = null; // 온라인 기억포커 진행 상태
 
   const myName = () => {
@@ -92,7 +102,10 @@
   function netReset() {
     const { peer, hostConn, conns } = net;
     if (net.game && net.game.botTimers) net.game.botTimers.forEach(clearTimeout);
-    Object.assign(net, { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null, chat: [], draft: '', settings: { max: 5, rounds: 3 } });
+    if (net.game && net.game.introTimer) clearTimeout(net.game.introTimer);
+    if (net.hs && net.hs.driver) net.hs.driver.stop();
+    hsMounted = false;
+    Object.assign(net, { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null, chat: [], draft: '', token: null, tokens: {}, hs: null, hsOver: false, settings: { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament' } });
     ol = null;
     Object.values(conns).forEach((c) => { try { c.close(); } catch (e) { /* ignore */ } });
     if (hostConn) { try { hostConn.close(); } catch (e) { /* ignore */ } }
@@ -108,21 +121,49 @@
   /* 방 만들기: 이름 입력 → 방 생성 */
   function createRoomScreen(err) {
     roomCfg.max = Math.min(MAX_ROOM, Math.max(2, roomCfg.max));
+    roomCfg.hsMax = Math.min(6, Math.max(2, roomCfg.hsMax));
+    const hsKind = roomCfg.kind === 'hitstay';
     roomCfg.rounds = Math.min(roomCfg.max - 1, Math.max(1, roomCfg.rounds));
+    while (roomCfg.games.length < roomCfg.rounds) roomCfg.games.push(ONLINE_GAMES[0]);
+    roomCfg.games.length = roomCfg.rounds;
+    const pickRows = roomCfg.games
+      .map((gid, i) => `<div class="pick-row"><span class="pk-n">${i + 1}판</span><div class="game-seg">${Object.values(Core.GAMES)
+        .map((g) => ONLINE_GAMES.includes(g.id)
+          ? `<button class="${g.id === gid ? 'on' : ''}" data-act="roomGame" data-i="${i}" data-v="${g.id}">${g.name}</button>`
+          : `<button class="soon" disabled>${g.name}<small>준비 중</small></button>`)
+        .join('')}</div></div>`)
+      .join('');
     const seg = (from, to, cur, act) => {
       let h = '';
       for (let i = from; i <= to; i++) h += `<button class="${i === cur ? 'on' : ''}" data-act="${act}" data-v="${i}">${i}</button>`;
       return `<div class="seg">${h}</div>`;
     };
+    const hsBody = `<label class="field">최대 인원 (방장 포함, 2~6명)</label>
+        ${seg(2, 6, roomCfg.hsMax, 'roomHsMax')}
+        <label class="field">모드</label>
+        <div class="seg">${Object.entries(HS.MODES).map(([k, m]) => `<button class="${k === roomCfg.hsMode ? 'on' : ''}" data-act="roomHsMode" data-v="${k}">${m.name} (칩 ${m.chips})</button>`).join('')}</div>
+        <p class="muted">칩이 0이 되면 탈락, 마지막 1명이 남으면 끝나요. 참가자가 모두 준비하면 시작할 수 있고 AI도 추가할 수 있어요.</p>`;
     show(`
       <h2>방 만들기</h2>
       <div class="card-box">
         ${nameField()}
-        <label class="field">최대 인원 (방장 포함)</label>
+        <label class="field">게임 방식</label>
+        <div class="seg">
+          <button class="${hsKind ? '' : 'on'}" data-act="roomKind" data-v="tournament">토너먼트 (기억포커)</button>
+          <button class="${hsKind ? 'on' : ''}" data-act="roomKind" data-v="hitstay">HIT, STAY</button>
+        </div>
+        ${hsKind ? hsBody : `<label class="field">최대 인원 (방장 포함)</label>
         ${seg(2, MAX_ROOM, roomCfg.max, 'roomMax')}
         <label class="field">판 수 (1~${roomCfg.max - 1})</label>
         ${seg(1, roomCfg.max - 1, roomCfg.rounds, 'roomRounds')}
         <p class="muted">판별 탈락 인원: ${Core.plan(roomCfg.max, roomCfg.rounds).join(' → ')}명 (마지막에 1명 생존)<br>모인 인원이 적으면 판 수가 자동으로 줄어요.</p>
+        <label class="field">게임 정하기</label>
+        <div class="seg">
+          <button class="${roomCfg.mode === 'random' ? 'on' : ''}" data-act="roomMode" data-v="random">랜덤</button>
+          <button class="${roomCfg.mode === 'pick' ? 'on' : ''}" data-act="roomMode" data-v="pick">판마다 직접 선택</button>
+        </div>
+        ${roomCfg.mode === 'pick' ? `<div class="pick-list">${pickRows}</div>` : '<p class="muted">판마다 게임이 무작위로 정해져요.</p>'}
+        <p class="muted">지금 같이 할 수 있는 게임: ${ONLINE_GAMES.map((id) => Core.GAMES[id].name).join(', ')} (나머지는 준비 중)</p>`}
         ${err ? `<p class="notice">${esc(err)}</p>` : ''}
         <button class="btn" data-act="createRoomGo">방 만들기</button>
       </div>
@@ -135,7 +176,7 @@
     netReset();
     const code = makeRoomCode();
     const peer = new window.Peer(NET_PREFIX + code);
-    Object.assign(net, { peer, role: 'host', code, myId: 'h', settings: { max: roomCfg.max, rounds: roomCfg.rounds }, players: [{ id: 'h', name: cleanName(myName() || '방장') }] });
+    Object.assign(net, { peer, role: 'host', code, myId: 'h', settings: roomCfg.kind === 'hitstay' ? { kind: 'hitstay', max: roomCfg.hsMax, rounds: 1, mode: 'random', games: [], hsMode: roomCfg.hsMode } : { kind: 'tournament', max: roomCfg.max, rounds: roomCfg.rounds, mode: roomCfg.mode, games: roomCfg.games.slice() }, players: [{ id: 'h', name: cleanName(myName() || '방장') }] });
     show('<p class="sub center">방을 만드는 중…</p>');
     peer.on('open', () => { if (net.peer === peer) lobbyScreen(); });
     peer.on('error', (err) => {
@@ -154,29 +195,50 @@
       if (net.role !== 'host' || !m) return;
       if (m.t === 'hello') {
         if (gid) return;
+        const back = m.token && net.tokens[m.token];
+        if (back && net.phase === 'hs' && net.players.some((p) => p.id === back)) { // 끊겼다 돌아온 참가자: 자리 그대로
+          gid = back;
+          const prev = net.conns[gid];
+          net.conns[gid] = conn;
+          if (prev && prev !== conn) { try { prev.close(); } catch (e) { /* ignore */ } }
+          send(conn, { t: 'welcome', id: gid, token: m.token });
+          send(conn, { t: 'chatlog', log: net.chat });
+          addChat({ sys: true, text: `${(net.players.find((p) => p.id === gid) || {}).name}님이 다시 연결됐어요` });
+          return hsPush();
+        }
         if (net.phase !== 'lobby') return send(conn, { t: 'reject', reason: '이미 게임이 진행 중이에요.' });
         if (net.players.length >= net.settings.max) return send(conn, { t: 'reject', reason: `방이 가득 찼어요 (최대 ${net.settings.max}명).` });
         gid = 'g' + ++net.seq;
         net.conns[gid] = conn;
         net.players.push({ id: gid, name: cleanName(m.name) });
-        send(conn, { t: 'welcome', id: gid });
+        const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+        net.tokens[token] = gid;
+        send(conn, { t: 'welcome', id: gid, token });
         send(conn, { t: 'chatlog', log: net.chat });
         addChat({ sys: true, text: `${net.players[net.players.length - 1].name}님이 입장했어요` });
         broadcastLobby();
       } else if (gid && m.t === 'submit') hostOnSubmit(gid, m);
+      else if (gid && m.t === 'ready') {
+        const p = net.players.find((x) => x.id === gid);
+        if (p && net.phase === 'lobby') { p.ready = !!m.v; broadcastLobby(); }
+      } else if (gid && m.t === 'hsact') hsHostAct(gid, m.a);
       else if (gid && m.t === 'chat') {
         const text = String(m.text || '').trim().slice(0, 200);
         const p = net.players.find((x) => x.id === gid);
         if (text && p) addChat({ id: gid, name: p.name, text });
       }
     });
-    conn.on('close', () => { if (gid) removeGuest(gid); });
+    conn.on('close', () => { if (gid && net.conns[gid] === conn) removeGuest(gid); });
   }
 
   function removeGuest(gid) {
     if (net.role !== 'host' || !net.conns[gid]) return;
     delete net.conns[gid];
     const left = net.players.find((p) => p.id === gid);
+    if (net.phase === 'hs') { // 게임 중 연결이 끊기면 자리는 유지하고, 시간이 지나면 자동 행동
+      if (left) addChat({ sys: true, text: `${left.name}님의 연결이 끊겼어요 (자리는 유지돼요)` });
+      return;
+    }
     net.players = net.players.filter((p) => p.id !== gid);
     if (left) addChat({ sys: true, text: `${left.name}님이 나갔어요` });
     if (net.phase === 'lobby') broadcastLobby();
@@ -216,15 +278,18 @@
   }
 
   function broadcastLobby() {
-    broadcast({ t: 'lobby', players: net.players.map((p) => ({ id: p.id, name: p.name, ai: !!p.ai, level: p.level })), settings: net.settings });
+    broadcast({ t: 'lobby', players: net.players.map((p) => ({ id: p.id, name: p.name, ai: !!p.ai, level: p.level, ready: !!p.ready })), settings: net.settings });
     if (net.role === 'host' && net.phase === 'lobby') lobbyScreen();
   }
 
   function lobbyScreen() {
     const host = net.role === 'host';
+    const hs = net.settings.kind === 'hitstay';
+    const meP = net.players.find((p) => p.id === net.myId) || {};
+    const allReady = net.players.every((p) => p.id === 'h' || p.ai || p.ready);
     const link = roomLink(net.code);
     const rows = net.players
-      .map((p, i) => `<div class="row ${p.id === net.myId ? 'me' : ''}"><span class="rk">${i + 1}</span><span class="nm">${esc(p.name)}</span>${p.id === 'h' ? '<span class="meta">방장</span>' : ''}${p.ai ? (host ? lvBtns('aiLevel', p.id, p.level) : `<span class="meta">AI · ${lvLabel(p.level)}</span>`) : ''}${p.ai && host ? `<button class="row-x" data-act="removeAI" data-v="${p.id}" aria-label="AI 빼기">✕</button>` : ''}</div>`)
+      .map((p, i) => `<div class="row ${p.id === net.myId ? 'me' : ''}"><span class="rk">${i + 1}</span><span class="nm">${esc(p.name)}</span>${p.id === 'h' ? '<span class="meta">방장</span>' : ''}${hs && p.id !== 'h' && !p.ai ? `<span class="meta ${p.ready ? 'ok' : ''}">${p.ready ? '준비 완료' : '대기 중'}</span>` : ''}${p.ai ? (host ? lvBtns('aiLevel', p.id, p.level) : `<span class="meta">AI · ${lvLabel(p.level)}</span>`) : ''}${p.ai && host ? `<button class="row-x" data-act="removeAI" data-v="${p.id}" aria-label="AI 빼기">✕</button>` : ''}</div>`)
       .join('');
     show(`
       <h2>대기실</h2>
@@ -239,7 +304,8 @@
         <h3>참가자 (${net.players.length}/${net.settings.max})</h3>
         <div class="list">${rows}</div>
         ${host ? `<button class="btn secondary" data-act="addAI" ${net.players.length >= net.settings.max ? 'disabled' : ''}>AI 추가</button>` : ''}
-        <p class="muted">기억포커 · 최대 ${net.settings.max}명 · ${net.settings.rounds}판${net.players.length >= 2 && Math.min(net.settings.rounds, net.players.length - 1) < net.settings.rounds ? ` (지금 인원이면 ${Math.min(net.settings.rounds, net.players.length - 1)}판)` : ''}</p>
+        ${hs ? `<p class="muted">최대 ${net.settings.max}명 · HIT, STAY · ${HS.MODES[net.settings.hsMode].name}</p>` : ''}
+        <p class="muted" ${hs ? 'hidden' : ''}>최대 ${net.settings.max}명 · ${net.settings.rounds}판 · 게임 ${net.settings.mode === 'pick' ? net.settings.games.map((id, i) => `${i + 1}판 ${Core.GAMES[id].name}`).join(' / ') : '랜덤'}${net.players.length >= 2 && Math.min(net.settings.rounds, net.players.length - 1) < net.settings.rounds ? ` (지금 인원이면 ${Math.min(net.settings.rounds, net.players.length - 1)}판)` : ''}</p>
       </div>
       <div class="card-box">
         <h3>채팅</h3>
@@ -250,8 +316,12 @@
         </div>
       </div>
       ${host
-        ? `<button class="btn" data-act="netStart" ${net.players.length >= 2 ? '' : 'disabled'}>${net.players.length >= 2 ? '기억포커 시작' : '2명 이상 모이면 시작할 수 있어요'}</button>`
-        : '<p class="sub center">방장이 시작하기를 기다리는 중…</p>'}
+        ? (hs
+          ? `<button class="btn" data-act="netStart" ${net.players.length >= 2 && allReady ? '' : 'disabled'}>${net.players.length < 2 ? '2명 이상 모이면 시작할 수 있어요' : allReady ? '게임 시작' : '모두 준비하면 시작할 수 있어요'}</button>`
+          : `<button class="btn" data-act="netStart" ${net.players.length >= 2 ? '' : 'disabled'}>${net.players.length >= 2 ? '게임 시작' : '2명 이상 모이면 시작할 수 있어요'}</button>`)
+        : (hs
+          ? `<button class="btn ${meP.ready ? 'secondary' : ''}" data-act="hsReady">${meP.ready ? '준비 해제' : '준비 완료'}</button><p class="sub center">방장이 시작하기를 기다리는 중…</p>`
+          : '<p class="sub center">방장이 시작하기를 기다리는 중…</p>')}
       <button class="btn secondary" data-act="netLeave">나가기</button>
     `);
     const box = document.getElementById('chatLog');
@@ -292,6 +362,7 @@
     const fail = (msg) => {
       if (net.peer !== peer) return;
       clearTimeout(timer);
+      if (joined && net.phase === 'hs' && net.token && hsMounted) return hsRejoin(code, 0); // 게임 중 끊김: 자동 재접속
       netReset();
       if (joined) leftScreen(msg);
       else joinScreen(code, msg);
@@ -302,10 +373,10 @@
       if (net.peer !== peer) return;
       const conn = peer.connect(NET_PREFIX + code, { reliable: true });
       net.hostConn = conn;
-      conn.on('open', () => send(conn, { t: 'hello', name: cleanName(myName() || '참가자') }));
+      conn.on('open', () => send(conn, { t: 'hello', name: cleanName(myName() || '참가자'), token: loadToken(code) }));
       conn.on('data', (m) => {
         if (net.peer !== peer || !m) return;
-        if (m.t === 'welcome') { joined = true; clearTimeout(timer); net.myId = m.id; }
+        if (m.t === 'welcome') { joined = true; clearTimeout(timer); net.myId = m.id; net.token = m.token || null; saveToken(code, m.token); }
         else if (m.t === 'reject') fail(m.reason || '입장할 수 없어요.');
         else guestOnMsg(m);
       });
@@ -313,9 +384,48 @@
     });
   }
 
+  const loadToken = (code) => { try { return localStorage.getItem('dvp-token-' + code) || undefined; } catch (e) { return undefined; } };
+  const saveToken = (code, t) => { try { if (t) localStorage.setItem('dvp-token-' + code, t); } catch (e) { /* ignore */ } };
+
+  /* 게임 중 연결이 끊기면 같은 자리로 다시 접속을 시도한다 (방장 브라우저가 서버라서 방장이 나가면 돌아갈 수 없다) */
+  function hsRejoin(code, tries) {
+    if (net.role !== 'guest' || !window.Peer) return;
+    if (tries > 8) { netReset(); return leftScreen('방장과 다시 연결하지 못했어요. 방이 닫혔을 수 있어요.'); }
+    if (hsMounted) HSUI.setStatus(`연결이 끊겼어요. 다시 연결하는 중… (${tries + 1})`);
+    const old = net.peer;
+    const peer = new window.Peer();
+    net.peer = peer;
+    if (old) { try { old.destroy(); } catch (e) { /* ignore */ } }
+    let ok = false;
+    let again = false;
+    const retry = () => {
+      if (again || net.peer !== peer) return;
+      again = true;
+      clearTimeout(t);
+      setTimeout(() => { if (net.peer === peer) hsRejoin(code, tries + 1); }, 2000);
+    };
+    const t = setTimeout(retry, 10000);
+    peer.on('error', retry);
+    peer.on('open', () => {
+      if (net.peer !== peer) return;
+      const conn = peer.connect(NET_PREFIX + code, { reliable: true });
+      net.hostConn = conn;
+      conn.on('open', () => send(conn, { t: 'hello', name: cleanName(myName() || '참가자'), token: loadToken(code) }));
+      conn.on('data', (m) => {
+        if (net.peer !== peer || !m) return;
+        if (m.t === 'welcome') { ok = true; clearTimeout(t); net.myId = m.id; net.token = m.token || net.token; saveToken(code, m.token); if (hsMounted) HSUI.setStatus(''); }
+        else if (m.t === 'reject') { clearTimeout(t); netReset(); leftScreen(m.reason || '다시 들어갈 수 없어요.'); }
+        else guestOnMsg(m);
+      });
+      conn.on('close', () => { if (net.peer !== peer) return; if (ok) hsRejoin(code, 0); else retry(); });
+    });
+  }
+
   function guestOnMsg(m) {
     if (m.t === 'chatlog') net.chat = Array.isArray(m.log) ? m.log : [];
     else if (m.t === 'chat') showChat(m.m);
+    else if (m.t === 'hsv') { net.phase = 'hs'; net.hsOver = m.v.phase === 'over'; hsEnsure(m.v); }
+    else if (m.t === 'hserr') hsFlash(m.err);
     else if (m.t === 'lobby') {
       net.players = m.players;
       if (m.settings) net.settings = m.settings;
@@ -327,7 +437,116 @@
       runPokerOnline(m.dealt, m);
     } else if (m.t === 'progress') {
       if (ol) { ol.done = new Set(m.done); olRefresh(); }
-    } else if (m.t === 'result') olResult(m);
+    } else if (m.t === 'intro') olIntro(m);
+    else if (m.t === 'final') olFinal(m);
+    else if (m.t === 'result') olResult(m);
+  }
+
+  /* ---------- HIT, STAY ---------- */
+  function hsFlash(msg) {
+    HSUI.setStatus(msg);
+    clearTimeout(hsFlashT);
+    hsFlashT = setTimeout(() => HSUI.setStatus(''), 2500);
+  }
+
+  // 온라인: 화면이 없으면 띄우고, 있으면 상태만 갱신
+  function hsEnsure(view) {
+    if (hsMounted) return HSUI.update(view);
+    stopTicker();
+    hsMounted = true;
+    const host = net.role === 'host';
+    HSUI.mount({
+      view,
+      el: $app,
+      send: host ? (a) => hsHostAct('h', a) : (a) => send(net.hostConn, { t: 'hsact', a }),
+      onExit: host ? hsBackLobby : () => {
+        if (net.hsOver) { net.phase = 'lobby'; lobbyScreen(); } else { netReset(); home(); }
+      },
+      onReplay: host ? hsHostStart : null,
+      replayHint: '방장이 다시 시작하기를 기다리는 중…',
+    });
+  }
+
+  function hsPush() {
+    const h = net.hs;
+    if (!h || net.role !== 'host') return;
+    Object.entries(net.conns).forEach(([gid, c]) => send(c, { t: 'hsv', v: HS.view(h.G, gid) }));
+    hsEnsure(HS.view(h.G, 'h'));
+  }
+
+  function hsHostAct(id, action) {
+    const h = net.hs;
+    if (net.role !== 'host' || net.phase !== 'hs' || !h) return;
+    const r = HS.act(h.G, id, action);
+    if (!r.ok) {
+      if (id === 'h') hsFlash(r.err);
+      else if (net.conns[id]) send(net.conns[id], { t: 'hserr', err: r.err });
+      return;
+    }
+    hsPush();
+  }
+
+  function hsHostStart() {
+    if (net.role !== 'host' || net.settings.kind !== 'hitstay' || net.players.length < 2) return;
+    if (net.phase === 'lobby' && !net.players.every((p) => p.id === 'h' || p.ai || p.ready)) return;
+    if (net.hs && net.hs.driver) net.hs.driver.stop();
+    net.phase = 'hs';
+    hsMounted = false;
+    const G = HS.create({ mode: net.settings.hsMode, players: net.players.map((p) => ({ id: p.id, name: p.name, ai: !!p.ai, level: p.level || 'mid' })) });
+    HS.startRound(G);
+    net.hs = { G, driver: HS.drive(G, hsPush) };
+    hsPush();
+  }
+
+  function hsBackLobby() {
+    if (net.role !== 'host') return;
+    if (net.hs && net.hs.driver) net.hs.driver.stop();
+    net.hs = null;
+    net.phase = 'lobby';
+    net.players.forEach((p) => { p.ready = false; });
+    addChat({ sys: true, text: '대기실로 돌아왔어요' });
+    broadcastLobby();
+  }
+
+  // 혼자 연습
+  function hsSoloScreen() {
+    hsCfg.n = Math.min(5, Math.max(1, hsCfg.n));
+    const seg = (items, cur, act) => `<div class="seg">${items.map(([v, l]) => `<button class="${v === cur ? 'on' : ''}" data-act="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
+    show(`
+      <h2>HIT, STAY 혼자 연습</h2>
+      <div class="card-box">
+        <label class="field">모드</label>
+        ${seg(Object.entries(HS.MODES).map(([k, m]) => [k, `${m.name} (칩 ${m.chips})`]), hsCfg.mode, 'hsSoloMode')}
+        <label class="field">AI 수</label>
+        ${seg([1, 2, 3, 4, 5].map((n) => [n, `${n}명`]), hsCfg.n, 'hsSoloN')}
+        <h3>AI 난이도 (하 · 중 · 상)</h3>
+        <div class="list">${hsCfg.ai.slice(0, hsCfg.n).map((a, i) => `<div class="row"><span class="nm">${esc(a.name)}</span>${lvBtns('hsSoloLv', i, a.level)}</div>`).join('')}</div>
+        <button class="btn" data-act="hsSoloGo">시작하기</button>
+      </div>
+      <details class="card-box hs-rules"><summary>규칙 요약</summary>
+        <p>매 라운드 기본 베팅을 내고 주사위로 <b>한계 숫자</b>(5~12)가 정해져요. 카드 3장을 받아 1장만 공개하고, 베팅 → HIT/STAY → 베팅 후 합이 한계를 넘지 않는 가장 큰 사람이 팟을 가져가요. -1 카드는 합을 줄여요. 칩이 0이 되면 탈락, 마지막 1명이 우승이에요.</p>
+      </details>
+      <button class="btn secondary" data-act="home">돌아가기</button>
+    `);
+  }
+
+  function hsSoloStart() {
+    hsSoloStop();
+    const players = [{ id: 'me', name: cleanName((setup.name || '').trim() || '나'), ai: false }]
+      .concat(hsCfg.ai.slice(0, hsCfg.n).map((a, i) => ({ id: 'a' + i, name: a.name, ai: true, level: a.level || 'mid' })));
+    const G = HS.create({ mode: hsCfg.mode, players });
+    HS.startRound(G);
+    stopTicker();
+    const push = () => HSUI.update(HS.view(G, 'me'));
+    hsSolo = { G, driver: HS.drive(G, push) };
+    hsMounted = true;
+    HSUI.mount({
+      view: HS.view(G, 'me'),
+      el: $app,
+      send: (a) => { const r = HS.act(G, 'me', a); if (!r.ok) hsFlash(r.err); push(); },
+      onExit: hsSoloScreen,
+      onReplay: hsSoloStart,
+    });
   }
 
   /* ---------- 온라인 기억포커 ---------- */
@@ -340,15 +559,53 @@
       round: 0,
       total: Math.min(net.settings.rounds, Math.max(1, n - 1)),
       over: false,
+      finished: true,
+      subs: {},
+      history: [],
     };
-    hostNewRound();
+    // 판마다 할 게임 정하기 (직접 선택 or 랜덤, 랜덤은 같은 게임이 연속되지 않게)
+    net.game.gameList = [];
+    for (let i = 0; i < net.game.total; i++) {
+      let id = net.settings.mode === 'pick' ? net.settings.games[i] : null;
+      if (!id) {
+        const pool = ONLINE_GAMES.filter((x) => x !== net.game.gameList[i - 1]);
+        const list = pool.length ? pool : ONLINE_GAMES;
+        id = list[Math.floor(Math.random() * list.length)];
+      }
+      net.game.gameList.push(id);
+    }
+    net.phase = 'playing';
+    hostIntro();
   }
 
-  function hostNewRound() {
+  // 판 소개 화면 (결승이면 '플레이어 vs 플레이어') → 5초 뒤 자동으로 게임 시작
+  function hostIntro() {
+    const g = net.game;
+    if (!g || g.over) return;
+    g.round++;
+    g.finished = true;
+    const final = g.round === g.total;
+    const msg = {
+      t: 'intro',
+      round: g.round,
+      total: g.total,
+      final,
+      game: Core.GAMES[g.gameList[g.round - 1]].name,
+      names: g.alive.map((id) => g.players.find((p) => p.id === id).name),
+      alive: g.alive.slice(),
+      drop: Core.dropCount(g.alive.length, g.total - g.round + 1),
+    };
+    broadcast(msg);
+    olIntro(msg);
+    g.introTimer = setTimeout(() => {
+      if (net.game === g) hostBegin();
+    }, 5000);
+  }
+
+  function hostBegin() {
     const g = net.game;
     if (!g || g.over) return;
     net.phase = 'playing';
-    g.round++;
     g.dealt = Poker.deal();
     g.subs = {};
     g.finished = false;
@@ -418,10 +675,14 @@
     const results = list.map((r, i) => ({ id: r.id, name: r.name, picks: r.picks, hand: r.hand, rank: i + 1 }));
     const drop = Core.dropCount(g.alive.length, g.total - g.round + 1);
     const eliminated = drop > 0 ? results.slice(results.length - drop).map((r) => r.id) : [];
-    g.alive = g.alive.filter((id) => !eliminated.includes(id) && (id === 'h' || net.conns[id] || (g.players.find((p) => p.id === id) || {}).ai));
+    const before = g.alive.slice();
+    g.alive = before.filter((id) => !eliminated.includes(id) && (id === 'h' || net.conns[id] || (g.players.find((p) => p.id === id) || {}).ai));
+    const nameOf = (id) => (g.players.find((p) => p.id === id) || {}).name;
+    const prevOut = g.history.flatMap((h) => h.eliminated).map(nameOf);
+    g.history.push({ round: g.round, order: results.map((r) => r.id), eliminated: before.filter((id) => !g.alive.includes(id)) });
     const finished = g.round >= g.total || g.alive.length <= 1;
     g.over = finished;
-    const msg = { t: 'result', results, dealt: g.dealt, eliminated, alive: g.alive.slice(), round: g.round, total: g.total, finished };
+    const msg = { t: 'result', results, dealt: g.dealt, eliminated, alive: g.alive.slice(), round: g.round, total: g.total, finished, prevOut, game: Core.GAMES[g.gameList[g.round - 1]].name };
     broadcast(msg);
     olResult(msg);
   }
@@ -543,17 +804,13 @@
         ${eliminated.includes(r.id) ? '<span class="badge-out">탈락</span>' : ''}
       </div>`)
       .join('');
-    const champ = finished && alive.length ? results.find((r) => r.id === alive[0]) : null;
-    const headline = finished
-      ? champ
-        ? `<div class="big-emoji">${champ.id === net.myId ? '🏆' : '🎮'}</div><p class="sub">${esc(champ.name)} 최종 우승${champ.id === net.myId ? '!' : ''}</p>`
-        : '<p class="sub">게임이 끝났어요</p>'
-      : '';
+    const headline = finished ? '<p class="sub">마지막 판이 끝났어요</p>' : '';
+    const prevOutHtml = m.prevOut && m.prevOut.length ? `<p class="muted center">이전 판 탈락: ${m.prevOut.map(esc).join(', ')}</p>` : '';
     let footer;
-    if (host) footer = finished ? '<button class="btn" data-act="netBackLobby">대기실로</button>' : '<button class="btn" data-act="netNext">다음 판</button>';
-    else footer = `<p class="sub center">방장이 ${finished ? '대기실로 돌아가기를' : '다음 판을 시작하기를'} 기다리는 중…</p>`;
+    if (host) footer = finished ? '<button class="btn" data-act="netFinal">최종 순위 보기</button>' : '<button class="btn" data-act="netNext">다음 판</button>';
+    else footer = `<p class="sub center">방장이 ${finished ? '최종 순위를 공개하기를' : '다음 판을 시작하기를'} 기다리는 중…</p>`;
     show(`
-      <div class="topbar"><span class="pill">${round} / ${total}판 결과</span><span class="pill">기억포커</span></div>
+      <div class="topbar"><span class="pill">${round} / ${total}판 결과</span><span class="pill">${esc(m.game || '기억포커')}</span></div>
       <div class="center">${headline}</div>
       ${amIn && meOut && !finished ? '<div class="notice">탈락했습니다. 남은 판은 관전합니다.</div>' : ''}
       <div class="card-box">
@@ -562,8 +819,73 @@
         <h3>정답 격자</h3>
         <div class="grid4">${dealt.grid.map((c, i) => cardHtml(c, mine.includes(i) ? 'hit' : '')).join('')}</div>
       </div>
-      <div class="card-box"><h3>순위</h3><div class="list">${rows}</div></div>
+      <div class="card-box"><h3>${round}판 순위</h3><div class="list">${rows}</div>${prevOutHtml}</div>
       ${footer}
+      <button class="btn secondary" data-act="netLeave">나가기</button>
+    `);
+  }
+
+  // 판 소개 (결승이면 < A vs B >)
+  function olIntro(m) {
+    ol = { phase: 'intro' };
+    const meIn = m.alive.includes(net.myId);
+    const until = Date.now() + 5000;
+    const sec = () => Math.max(0, Math.ceil((until - Date.now()) / 1000));
+    show(`
+      <div class="topbar"><span class="pill">${m.round} / ${m.total}판</span>${m.final ? '<span class="pill ok">결승</span>' : ''}${meIn ? '<span class="pill ok">참가 중</span>' : '<span class="pill warn">관전 중</span>'}</div>
+      <div class="card-box center">
+        <p class="muted">${m.final ? '결승전' : '이번 판 게임'}</p>
+        <h1>${esc(m.game)}</h1>
+        ${m.final ? `<p class="vs">&lt; ${m.names.map(esc).join(' vs ')} &gt;</p>` : ''}
+        <p>남은 인원 ${m.alive.length}명 · 이번 판 탈락 ${m.drop}명</p>
+        ${meIn ? '' : '<p class="muted">탈락했으므로 관전만 합니다.</p>'}
+        <p class="sub" id="introCount">${sec()}초 후 시작합니다</p>
+      </div>`);
+    ticker = setInterval(() => {
+      const el = document.getElementById('introCount');
+      if (el) el.textContent = `${sec()}초 후 시작합니다`;
+    }, 250);
+  }
+
+  // 최종 순위
+  function hostFinal() {
+    const g = net.game;
+    if (net.role !== 'host' || !g || !g.over) return;
+    const nameOf = (id) => (g.players.find((p) => p.id === id) || {}).name;
+    const order = g.alive.slice();
+    for (let i = g.history.length - 1; i >= 0; i--) {
+      const h = g.history[i];
+      h.order.filter((id) => h.eliminated.includes(id)).forEach((id) => order.push(id));
+    }
+    const standings = order.map((id, i) => {
+      const h = g.history.find((x) => x.eliminated.includes(id));
+      return { id, name: nameOf(id), rank: i + 1, elimRound: h ? h.round : null };
+    });
+    const msg = { t: 'final', standings };
+    broadcast(msg);
+    olFinal(msg);
+  }
+
+  function olFinal(m) {
+    stopTicker();
+    ol = { phase: 'final' };
+    const medal = ['🥇', '🥈', '🥉'];
+    const [first, second] = m.standings;
+    const mine = m.standings.find((s) => s.id === net.myId);
+    const rows = m.standings
+      .map((s) => `<div class="row ${s.id === net.myId ? 'me' : ''}">
+        <span class="rk">${medal[s.rank - 1] || s.rank}</span>
+        <span class="nm">${esc(s.name)}</span>
+        <span class="meta">${s.elimRound ? s.elimRound + '판 탈락' : '생존'}</span>
+      </div>`)
+      .join('');
+    show(`
+      <h1>최종 순위</h1>
+      <div class="center"><div class="big-emoji">${mine && mine.rank === 1 ? '🏆' : '🎮'}</div>
+        <p class="sub">🥇 1등 ${esc(first.name)}${second ? ` · 🥈 2등 ${esc(second.name)}` : ''}</p>
+        ${mine ? `<p class="sub">내 순위 ${mine.rank}위</p>` : ''}</div>
+      <div class="card-box"><div class="list">${rows}</div></div>
+      ${net.role === 'host' ? '<button class="btn" data-act="netBackLobby">대기실로</button>' : '<p class="sub center">방장이 대기실로 돌아가기를 기다리는 중…</p>'}
       <button class="btn secondary" data-act="netLeave">나가기</button>
     `);
   }
@@ -787,7 +1109,7 @@
         <h3>AI 난이도 (하 · 중 · 상)</h3>
         <div class="list">${practiceAI.map((a, i) => `<div class="row"><span class="nm">${esc(a.name)}</span>${lvBtns('practiceAiLv', i, a.level)}</div>`).join('')}</div>
       </div>
-      <div class="card-box">${list}</div>
+      <div class="card-box">${list}<button class="btn secondary" data-act="hsSolo">HIT, STAY</button></div>
       <button class="btn secondary" data-act="home">돌아가기</button>
     `);
   }
@@ -2318,8 +2640,11 @@
     },
     chatSend,
     roomMax: (el) => { roomCfg.max = +el.dataset.v; createRoomScreen(); },
+    roomMode: (el) => { roomCfg.mode = el.dataset.v; createRoomScreen(); },
+    roomGame: (el) => { roomCfg.games[+el.dataset.i] = el.dataset.v; createRoomScreen(); },
     roomRounds: (el) => { roomCfg.rounds = +el.dataset.v; createRoomScreen(); },
-    netNext: () => net.role === 'host' && net.game && !net.game.over && hostNewRound(),
+    netNext: () => net.role === 'host' && net.game && !net.game.over && net.game.finished && hostIntro(),
+    netFinal: hostFinal,
     setupAiLv: (el) => {
       setup.ai[+el.dataset.id].level = el.dataset.v;
       setupScreen();
@@ -2352,7 +2677,20 @@
       addChat({ sys: true, text: `${bot.name}이(가) 나갔어요` });
       broadcastLobby();
     },
-    netStart: hostStart,
+    netStart: () => (net.settings.kind === 'hitstay' ? hsHostStart() : hostStart()),
+    hsReady: () => {
+      if (net.role !== 'guest' || net.phase !== 'lobby') return;
+      const me = net.players.find((p) => p.id === net.myId);
+      send(net.hostConn, { t: 'ready', v: !(me && me.ready) });
+    },
+    roomKind: (el) => { roomCfg.kind = el.dataset.v; createRoomScreen(); },
+    roomHsMax: (el) => { roomCfg.hsMax = +el.dataset.v; createRoomScreen(); },
+    roomHsMode: (el) => { roomCfg.hsMode = el.dataset.v; createRoomScreen(); },
+    hsSolo: hsSoloScreen,
+    hsSoloMode: (el) => { hsCfg.mode = el.dataset.v; hsSoloScreen(); },
+    hsSoloN: (el) => { hsCfg.n = +el.dataset.v; hsSoloScreen(); },
+    hsSoloLv: (el) => { hsCfg.ai[+el.dataset.id].level = el.dataset.v; hsSoloScreen(); },
+    hsSoloGo: hsSoloStart,
     netLeave: () => {
       netReset();
       home();

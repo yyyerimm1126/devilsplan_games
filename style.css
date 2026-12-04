@@ -694,3 +694,74 @@ input[type=text],
     border-color: #e4d1a6;
     font-weight: 700;
 }
+
+/* 결승 소개: < 플레이어 1 vs 플레이어 2 > */
+.vs {
+    font-size: 26px;
+    font-weight: 700;
+    color: #e4d1a6;
+    letter-spacing: 2px;
+    margin: 14px 0;
+    line-height: 1.5;
+}
+
+@media (min-width: 900px) {
+    .vs { font-size: 34px; }
+}
+
+/* 방 만들기: 판마다 게임 선택 */
+.pick-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.pick-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+}
+
+.pick-row .pk-n {
+    flex: none;
+    width: 38px;
+    padding-top: 7px;
+    color: #dcc79c;
+    font-weight: 700;
+}
+
+.game-seg {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.game-seg button {
+    padding: 6px 10px;
+    font-size: 13px;
+    background: #15120e;
+    color: #d8c49b;
+    border: 1px solid #635234;
+    border-radius: 0;
+    cursor: pointer;
+}
+
+.game-seg button.on {
+    background: #b49a66;
+    color: #100d08;
+    border-color: #e4d1a6;
+    font-weight: 700;
+}
+
+.game-seg button.soon {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.game-seg button small {
+    display: block;
+    font-size: 10px;
+    color: #8e8068;
+}
+
