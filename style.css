@@ -527,6 +527,25 @@ input[type=text],
     gap: 12px !important;
 }
 
+/* 방 번호 */
+.room-code {
+    text-align: center;
+    /* Georgia는 숫자가 글자보다 아래로 내려가서(올드스타일) 줄이 안 맞음 → 숫자 높이가 같은 글꼴 사용 */
+    font-family: Cambria, 'Times New Roman', serif;
+    font-variant-numeric: lining-nums;
+    font-size: 48px;
+    letter-spacing: 12px;
+    padding-left: 12px;
+    color: #e4d1a6;
+}
+
+.room-input {
+    text-align: center;
+    font-size: 28px;
+    letter-spacing: 8px;
+    text-transform: uppercase;
+}
+
 /* 버튼 높이 */
 #app:has(.main-logo) .btn {
     min-height: 58px;

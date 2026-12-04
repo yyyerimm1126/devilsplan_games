@@ -47,9 +47,68 @@
       <div class="card-box">
         <button class="btn" data-act="setup">혼자 연습 (나 + AI)</button>
         <button class="btn secondary" data-act="practiceMenu">게임 하나만 연습</button>
+        <button class="btn secondary" data-act="createRoom">방 만들기</button>
+        <button class="btn secondary" data-act="joinMenu">방 코드 입력</button>
         <button class="btn secondary" data-act="rules">규칙 보기</button>
-        <button class="btn secondary" disabled>방 만들기 / 입장 (준비 중)</button>
       </div>
+    `);
+  }
+
+  /* ---------- 방 만들기 / 방 코드 입력 ---------- */
+  // 영문 대문자 + 숫자 4자리 (헷갈리는 O/0, I/1/L 제외). 글자와 숫자가 둘 다 들어가게 만든다. 예: DJ43, 3GH4
+  const ROOM_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+  const ROOM_DIGITS = '23456789';
+  let room = null; // { code }
+
+  function makeRoomCode() {
+    const pick = (s) => s[Math.floor(Math.random() * s.length)];
+    const chars = [pick(ROOM_LETTERS), pick(ROOM_DIGITS)];
+    while (chars.length < 4) chars.push(pick(ROOM_LETTERS + ROOM_DIGITS));
+    return Core.shuffle(chars).join('');
+  }
+  const isRoomCode = (s) => /^[A-Z0-9]{4}$/.test(s);
+  const roomLink = (code) => `${location.origin}${location.pathname}?room=${code}`;
+
+  function roomScreen() {
+    const link = roomLink(room.code);
+    show(`
+      <h2>방이 만들어졌어요</h2>
+      <div class="card-box">
+        <p class="sub">방 번호</p>
+        <div class="room-code">${room.code}</div>
+        <p class="sub">친구에게 방 번호나 아래 링크를 보내 주세요.</p>
+        <input type="text" id="roomLinkInput" value="${esc(link)}" readonly onclick="this.select()">
+        <button class="btn secondary" data-act="copyRoom" data-v="${room.code}">방 번호 복사</button>
+        <button class="btn secondary" data-act="copyRoom" data-v="${esc(link)}">링크 복사</button>
+        <p class="notice">친구와 실제로 같이 플레이하는 기능은 준비 중입니다.</p>
+      </div>
+      <button class="btn secondary" data-act="home">돌아가기</button>
+    `);
+  }
+
+  function joinScreen(code, err) {
+    show(`
+      <h2>방 코드 입력</h2>
+      <div class="card-box">
+        <label class="field">방 번호 (영문 + 숫자 4자리)
+          <input type="text" id="roomInput" class="room-input" maxlength="4" value="${esc(code || '')}" autocomplete="off" autocapitalize="characters" placeholder="DJ43">
+        </label>
+        ${err ? `<p class="notice">${esc(err)}</p>` : ''}
+        <button class="btn" data-act="joinRoom">입장하기</button>
+      </div>
+      <button class="btn secondary" data-act="home">돌아가기</button>
+    `);
+  }
+
+  function joinedScreen(code) {
+    room = { code };
+    show(`
+      <h2>방 ${code}</h2>
+      <div class="card-box">
+        <div class="room-code">${code}</div>
+        <p class="notice">방 입장 기능은 준비 중입니다. 지금은 방 번호 형식만 확인합니다.</p>
+      </div>
+      <button class="btn secondary" data-act="home">돌아가기</button>
     `);
   }
 
@@ -1781,6 +1840,26 @@
   const A = {
     home,
     rules,
+    createRoom: () => {
+      room = { code: makeRoomCode() };
+      roomScreen();
+    },
+    joinMenu: () => joinScreen(''),
+    joinRoom: () => {
+      const input = document.getElementById('roomInput');
+      const code = (input ? input.value : '').trim().toUpperCase();
+      if (!isRoomCode(code)) return joinScreen(code, '방 번호는 영문과 숫자 4자리입니다. 예: DJ43');
+      joinedScreen(code);
+    },
+    copyRoom: (el) => {
+      const text = el.dataset.v;
+      const done = () => { el.textContent = '복사됨!'; };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => {});
+      else {
+        const t = document.getElementById('roomLinkInput');
+        if (t) { t.value = text; t.select(); document.execCommand('copy'); done(); }
+      }
+    },
     setup: setupScreen,
     start: startGame,
     next: roundIntro,
@@ -1826,7 +1905,11 @@
   document.addEventListener('pointerup', () => clProofHandlers.up && clProofHandlers.up());
   document.addEventListener('input', (e) => {
     if (e.target.id === 'nameInput') setup.name = e.target.value;
+    if (e.target.id === 'roomInput') e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   });
 
-  home();
+  // 방 링크(?room=DJ43)로 들어오면 방 코드가 채워진 입력 화면을 보여 준다
+  const linkedRoom = (new URLSearchParams(location.search).get('room') || '').trim().toUpperCase();
+  if (isRoomCode(linkedRoom)) joinScreen(linkedRoom);
+  else home();
 })();
