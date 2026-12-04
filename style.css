@@ -491,15 +491,19 @@ input[type=text],
     height: auto !important;
     min-height: 0 !important;
     flex: 0 0 auto !important;
-    margin: 0 0 24px !important;
+    margin: 0 0 14px !important;
     padding: 0 !important;
 }
 
+/* logo.png는 위아래 투명 여백이 커서, 글자 영역만 보이도록 잘라서 표시 */
 #app .main-logo img {
     display: block;
     width: 100%;
-    max-width: 460px;
+    max-width: 360px;
     height: auto !important;
+    aspect-ratio: 612 / 160;
+    object-fit: cover;
+    object-position: 50% 42%;
     margin: 0 auto !important;
 }
 
