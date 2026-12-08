@@ -3,6 +3,7 @@
   'use strict';
 
   const $app = document.getElementById('app');
+  const bgm = (m) => { if (window.Bgm) window.Bgm[m](); }; // 배경음악: 'menu' 켜기 / 'game' 끄기
   let S = null; // 게임 상태 (Core.createState)
   let ticker = null;
   const setup = { name: '나', n: 5, rounds: 3, ai: Core.randomAIs(7) };
@@ -70,16 +71,12 @@
   /* ---------- 홈 / 규칙 / 설정 ---------- */
 
   function home() {
+    bgm('menu');
     netReset();
     show(`
       <h1 class="main-logo">
         <img src="./logo.png" alt="데블스 플랜">
       </h1>
-
-      <p class="sub main-slogan">
-        보이는 것이 전부는 아닙니다.<br>
-        당신은 어디까지 내다볼 수 있습니까?
-      </p>
 
       <div class="card-box">
         <button class="btn" data-act="setup">혼자 연습 (나 + AI)</button>
@@ -142,6 +139,7 @@
 
   /* 방 만들기: 이름 입력 → 방 생성 */
   function createRoomScreen(err) {
+    bgm('menu');
     roomCfg.max = Math.min(MAX_ROOM, Math.max(2, roomCfg.max));
     roomCfg.hsMax = Math.min(6, Math.max(2, roomCfg.hsMax));
     const hsKind = roomCfg.kind === 'hitstay';
@@ -305,6 +303,7 @@
   }
 
   function lobbyScreen() {
+    bgm('menu');
     const host = net.role === 'host';
     const hs = net.settings.kind === 'hitstay';
     const meP = net.players.find((p) => p.id === net.myId) || {};
@@ -352,6 +351,7 @@
 
   /* 방 코드 입력: 이름 + 방 번호 → 접속 */
   function joinScreen(code, err) {
+    bgm('menu');
     show(`
       <h2>방 코드 입력</h2>
       <div class="card-box">
@@ -367,6 +367,7 @@
   }
 
   function leftScreen(msg) {
+    bgm('menu');
     show(`
       <h2>방에서 나왔어요</h2>
       <div class="card-box"><p class="notice">${esc(msg)}</p></div>
@@ -456,6 +457,7 @@
       lobbyScreen();
     } else if (m.t === 'start') {
       net.phase = 'playing';
+      bgm('game');
       runPokerOnline(m.dealt, m);
     } else if (m.t === 'progress') {
       if (ol) { ol.done = new Set(m.done); olRefresh(); }
@@ -474,6 +476,7 @@
   // 온라인: 화면이 없으면 띄우고, 있으면 상태만 갱신
   function hsEnsure(view) {
     if (hsMounted) return HSUI.update(view);
+    bgm('game');
     stopTicker();
     hsMounted = true;
     const host = net.role === 'host';
@@ -511,6 +514,7 @@
   function hsHostStart() {
     if (net.role !== 'host' || net.settings.kind !== 'hitstay' || net.players.length < 2) return;
     if (net.phase === 'lobby' && !net.players.every((p) => p.id === 'h' || p.ai || p.ready)) return;
+    bgm('game');
     if (net.hs && net.hs.driver) net.hs.driver.stop();
     net.phase = 'hs';
     hsMounted = false;
@@ -532,6 +536,7 @@
 
   // 혼자 연습
   function hsSoloScreen() {
+    bgm('menu');
     hsCfg.n = Math.min(5, Math.max(1, hsCfg.n));
     const seg = (items, cur, act) => `<div class="seg">${items.map(([v, l]) => `<button class="${v === cur ? 'on' : ''}" data-act="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
     show(`
@@ -553,6 +558,7 @@
   }
 
   function hsSoloStart() {
+    bgm('game');
     hsSoloStop();
     const players = [{ id: 'me', name: cleanName((setup.name || '').trim() || '나'), ai: false }]
       .concat(hsCfg.ai.slice(0, hsCfg.n).map((a, i) => ({ id: 'a' + i, name: a.name, ai: true, level: a.level || 'mid' })));
@@ -574,6 +580,7 @@
   /* ---------- 온라인 기억포커 ---------- */
   function hostStart() {
     if (net.role !== 'host' || net.phase !== 'lobby' || net.players.length < 2) return;
+    bgm('game');
     const n = net.players.length;
     net.game = {
       players: net.players.map((p) => ({ id: p.id, name: p.name, ai: !!p.ai, memory: p.memory })),
@@ -913,6 +920,7 @@
   }
 
   function rules() {
+    bgm('menu');
     show(`
       <h2>규칙 보기</h2>
       <div class="card-box rules">
@@ -991,6 +999,7 @@
   }
 
   function setupScreen() {
+    bgm('menu');
     clampSetup();
     const r = Core.roundsRange(setup.n);
     const seg = (from, to, cur, act) => {
@@ -1022,6 +1031,7 @@
 
   /* ---------- 진행 ---------- */
   function startGame() {
+    bgm('game');
     clampSetup();
     S = Core.createState(setup.name.trim() || '나', setup.n, setup.rounds, setup.ai.slice(0, setup.n - 1));
     roundIntro();
@@ -1116,6 +1126,7 @@
 
   // 게임 하나만 따로 연습 (탈락제 없이 한 판)
   function practiceMenu() {
+    bgm('menu');
     const list = Object.values(Core.GAMES)
       .filter((g) => g.implemented)
       .map((g) =>
@@ -1136,6 +1147,7 @@
     `);
   }
   function practiceStart(id) {
+    bgm('game');
     const lvMap = { low: 'easy', mid: 'normal', high: 'hard' };
     if (id === 'colorlink') {
       clCfg.level = lvMap[practiceAI[0].level] || 'normal'; // 이 게임의 난이도 설정은 AI 1의 난이도로 시작
