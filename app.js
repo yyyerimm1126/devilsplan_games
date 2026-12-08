@@ -104,7 +104,7 @@
   /* ---------- 온라인 방 (PeerJS: 방장 브라우저가 서버 역할) ---------- */
   const NET_PREFIX = 'dvp26-';
   const MAX_ROOM = 8;
-  const ONLINE_GAMES = ['memorypoker', 'gradation', 'colorlink', 'hitstay']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
+  const ONLINE_GAMES = ['memorypoker', 'gradation', 'colorlink', 'hitstay', 'heavy13']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
   const HS_ROUND_CAP = 8; // 토너먼트 한 판에서 HIT, STAY를 최대 몇 핸드까지 하는지
   const HS_MAX_PLAYERS = 6;
   const onlineName = (id) => (id === 'hitstay' ? 'HIT, STAY' : Core.GAMES[id].name);
@@ -113,6 +113,7 @@
   const roomCfg = { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament', hsMax: 5, hsMode: 'quick' };
   const net = { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null, chat: [], draft: '', token: null, tokens: {}, hs: null, hsOver: false, settings: { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament' } };
   let ol = null; // 온라인 기억포커 진행 상태
+  let hvo = null; // 온라인 무거운 13 화면 상태 { v, at, sel, flash }
   let gdo = null; // 온라인 그라데이션 화면 상태 { v: 방장이 보낸 화면 데이터, at, myArr, selBin, flash }
 
   const myName = () => {
@@ -129,7 +130,9 @@
     if (net.game && net.game.introTimer) clearTimeout(net.game.introTimer);
     if (net.game && net.game.duelTimer) clearInterval(net.game.duelTimer);
     if (net.game && net.game.hsr) { net.game.hsr.driver.stop(); net.game.hsr = null; }
+    if (net.game && net.game.h13Timer) clearInterval(net.game.h13Timer);
     gdo = null;
+    hvo = null;
     if (net.hs && net.hs.driver) net.hs.driver.stop();
     hsMounted = false;
     Object.assign(net, { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null, chat: [], draft: '', token: null, tokens: {}, hs: null, hsOver: false, settings: { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament' } });
@@ -246,6 +249,7 @@
         if (p && net.phase === 'lobby') { p.ready = !!m.v; broadcastLobby(); }
       } else if (gid && m.t === 'hsact') hsHostAct(gid, m.a);
       else if (gid && m.t === 'gdact') duelAct(gid, m.a);
+      else if (gid && m.t === 'hvact') h13Act(gid, m.a);
       else if (gid && m.t === 'chat') {
         const text = String(m.text || '').trim().slice(0, 200);
         const p = net.players.find((x) => x.id === gid);
@@ -456,6 +460,8 @@
     else if (m.t === 'hserr') hsFlash(m.err);
     else if (m.t === 'gdv') { net.phase = 'playing'; bgm('game'); gdoOnView(m.v); }
     else if (m.t === 'gderr') gdoFlash(m.err);
+    else if (m.t === 'hvv') { net.phase = 'playing'; bgm('game'); hvoOnView(m.v); }
+    else if (m.t === 'hverr') hvoFlash(m.err);
     else if (m.t === 'lobby') {
       net.players = m.players;
       if (m.settings) net.settings = m.settings;
@@ -1028,6 +1034,173 @@
     return `<div class="card-box hist"><h3>HIT, STAY 결과</h3><p class="muted">${m.hsr.hands}핸드 진행 · 칩이 많은 순서로 순위를 정했어요.</p>${m.results.map((r) => `<p>${r.rank}위 ${esc(r.name)} · 칩 ${m.hsr.chips[r.id]}</p>`).join('')}</div>`;
   }
 
+  /* ---------- 토너먼트의 한 판: 무거운 13 (온라인) ---------- */
+  // 방장 브라우저가 판정(H13Online)하고, 각자에게는 "그 사람이 봐도 되는 정보"만 보낸다. 제출한 카드·칩은 순서가 공개될 때까지 비밀.
+  function h13Begin(g) {
+    const pl = g.alive.map((id) => g.players.find((p) => p.id === id));
+    g.finished = false;
+    g.subs = {};
+    g.hard = Infinity;
+    g.h13 = H13Online.create(pl.map((p) => ({ id: p.id, name: p.name, ai: !!p.ai })), Date.now());
+    hvo = null;
+    h13Push();
+    g.h13Timer = setInterval(h13Tick, 250);
+  }
+
+  function h13Push() {
+    const g = net.game;
+    if (!g || !g.h13) return;
+    const now = Date.now();
+    Object.entries(net.conns).forEach(([id, c]) => send(c, { t: 'hvv', v: H13Online.view(g.h13, id, now) }));
+    hvoOnView(H13Online.view(g.h13, 'h', now));
+  }
+
+  function h13Tick() {
+    const g = net.game;
+    if (!g || !g.h13 || g.finished) return;
+    const D = g.h13;
+    D.ids.forEach((id) => { if (id !== 'h' && !D.ai[id] && !net.conns[id]) H13Online.setAuto(D, id); }); // 연결이 끊기면 자동 행동
+    const changed = H13Online.tick(D, Date.now());
+    if (D.over) return h13Conclude(g);
+    if (changed) h13Push();
+  }
+
+  function h13Conclude(g) {
+    if (g.h13Timer) clearInterval(g.h13Timer);
+    g.h13Timer = null;
+    const sm = H13Online.summary(g.h13);
+    const nameOf = (id) => (g.players.find((p) => p.id === id) || {}).name;
+    g.h13 = null;
+    hostConclude(sm.order.map((id, i) => ({ id, name: nameOf(id), rank: i + 1 })), { h13: { penalty: sm.penalty } });
+  }
+
+  function h13Act(id, a) {
+    const g = net.game;
+    if (!g || !g.h13 || g.finished) return;
+    const r = H13Online.act(g.h13, id, a, Date.now());
+    if (!r.ok) {
+      if (id === 'h') hvoFlash(r.err);
+      else if (net.conns[id]) send(net.conns[id], { t: 'hverr', err: r.err });
+      return;
+    }
+    h13Push();
+  }
+
+  function h13ResultBody(m) {
+    const rows = m.results.map((r) => `<p>${r.rank}위 ${esc(r.name)} · 벌점 ${m.h13.penalty[r.id]}</p>`).join('');
+    return `<div class="card-box hist"><h3>무거운 13 결과</h3><p class="muted">14라운드 · 벌점이 적은 순서로 순위를 정했어요.</p>${rows}</div>`;
+  }
+
+  /* --- 화면 --- */
+  const hvoSend = (a) => (net.role === 'host' ? h13Act('h', a) : send(net.hostConn, { t: 'hvact', a }));
+  const hvoLeft = () => Math.max(0, hvo.v.left - (Date.now() - hvo.at));
+
+  function hvoOnView(v) {
+    if (v.phase === 'done') return; // 결과 화면이 곧 뜬다
+    const prev = hvo;
+    hvo = prev || { sel: { card: null, chip: null }, flash: '' };
+    if (!prev || prev.v.phase !== 'submit' || v.phase !== 'submit' || prev.v.round !== v.round) hvo.sel = { card: null, chip: null };
+    const phaseChanged = !prev || prev.v.phase !== v.phase;
+    hvo.v = v;
+    hvo.at = Date.now();
+    if (!prev) { stopTicker(); ticker = setInterval(hvoTick, 250); }
+    hvoRender();
+    if (phaseChanged) window.scrollTo(0, 0);
+  }
+
+  function hvoFlash(msg) {
+    if (!hvo) return;
+    hvo.flash = msg;
+    hvoRender();
+    clearTimeout(hvo.flashT);
+    hvo.flashT = setTimeout(() => { if (hvo) { hvo.flash = ''; hvoRender(); } }, 2500);
+  }
+
+  function hvoTick() {
+    if (!hvo) return;
+    const t = document.getElementById('timer');
+    if (t) {
+      const sec = Math.ceil(hvoLeft() / 1000);
+      t.textContent = sec;
+      t.classList.toggle('low', sec <= (hvo.v.phase === 'submit' ? 10 : 5));
+    }
+  }
+
+  function hvoRender() {
+    if (!hvo) return;
+    const v = hvo.v, H = Heavy13;
+    const nm = (id) => esc(v.names[id] || '');
+    const cname = (c) => H.NAME[c];
+    const sec = Math.ceil(hvoLeft() / 1000);
+    const sumOf = (col) => v.peds[col].reduce((a, b) => a + b, 0);
+    const peds = `<div class="peds">${H.COLORS.map((col) => {
+      const sum = sumOf(col);
+      return `<div class="ped ${col}"><b>${cname(col)}</b><span class="sum ${sum >= 10 ? 'hot' : ''}">${sum}<small>/13</small></span>
+        <div class="cubes">${v.peds[col].map((x) => `<i>${x}</i>`).join('') || '<em>비어 있음</em>'}</div></div>`;
+    }).join('')}</div>`;
+    const score = `<div class="seg" style="gap:6px">${v.order.map((id) => `<span class="pill ${id === v.lead ? 'ok' : ''}">${id === v.lead ? '선 ' : ''}${nm(id)} ${v.penalty[id]}점</span>`).join('')}</div>`;
+    const feedLine = (f) => {
+      if (f.t === 'order') return `<b>라운드 ${f.round}</b> 공개 순서: ${f.ids.map(nm).join(' → ')}`;
+      if (f.t === 'pass') return `${nm(f.id)} 패스`;
+      return `${nm(f.id)}: ${cname(f.color)}에 ${f.value}${f.exploded ? ` → <b class="boom">폭발! 큐브 ${f.taken}개 가져가 벌점 +${f.taken}</b>` : ` (합 ${f.total})`}`;
+    };
+    const feed = v.feed.length ? `<div class="card-box feed">${v.feed.map((f) => `<p>${feedLine(f)}</p>`).join('')}</div>` : '';
+    const flash = hvo.flash ? `<p class="notice">${esc(hvo.flash)}</p>` : '';
+    const head = `<div class="topbar"><span class="pill">무거운 13 · ${Math.min(v.round + 1, v.rounds)}/${v.rounds}R (세트 ${v.set}/2)</span>${v.spectator ? '<span class="pill warn">관전 중</span>' : ''}</div>`;
+
+    if (v.phase === 'submit') {
+      const mineDone = v.submitted && v.submitted[v.me];
+      const pills = `<div class="seg" style="gap:6px">${v.order.map((id) => `<span class="pill ${v.submitted[id] ? 'ok' : ''}">${nm(id)} ${v.submitted[id] ? '✓' : '…'}</span>`).join('')}</div>`;
+      if (v.spectator || mineDone) {
+        $app.innerHTML = `${head}
+          <div class="timer ${sec <= 10 ? 'low' : ''}" id="timer">${sec}</div>
+          ${peds}${score}${feed}
+          <div class="card-box center"><p class="sub">${v.spectator ? '다들 낼 카드를 고르는 중…' : '제출했어요. 다른 사람을 기다리는 중…'}</p>${pills}</div>${flash}`;
+        return;
+      }
+      const h = v.hand, sel = hvo.sel;
+      const cards = [0, 1, 2, 3, 4, 5, 6].map((c) => `<button class="hcard ${sel.card === c ? 'sel' : ''}" data-act="hvoCard" data-v="${c}" ${h.cards.includes(c) ? '' : 'disabled'}>${c}</button>`).join('');
+      const chips = ['red', 'green', 'blue', 'rainbow'].map((k) => `<button class="hchip ${k} ${sel.chip === k ? 'sel' : ''}" data-act="hvoChip" data-v="${k}" ${h.chips[k] > 0 ? '' : 'disabled'}>${cname(k)} <small>×${h.chips[k]}</small></button>`).join('');
+      let hint = '카드와 칩을 하나씩 고르세요';
+      if (sel.card !== null && sel.chip) {
+        if (sel.chip === 'rainbow') hint = `레인보우 + 카드 ${sel.card}: 올릴 받침대는 차례에 직접 고릅니다`;
+        else { const s = sumOf(sel.chip) + sel.card; hint = `${cname(sel.chip)} ${sumOf(sel.chip)} → ${s} ${s >= H.LIMIT ? '(다른 큐브가 없다면 폭발!)' : ''}`; }
+      }
+      $app.innerHTML = `${head}
+        <div class="timer ${sec <= 10 ? 'low' : ''}" id="timer">${sec}</div>
+        ${peds}${score}${feed}
+        <div class="card-box"><h3>카드 (숫자만큼 큐브)</h3><div class="hcards">${cards}</div>
+          <h3>칩 (올릴 받침대)</h3><div class="hchips">${chips}</div>
+          <p class="muted center">${hint}</p></div>
+        <button class="btn" data-act="hvoSubmit" ${sel.card !== null && sel.chip ? '' : 'disabled'}>제출</button>
+        ${pills}${flash}`;
+      return;
+    }
+
+    // 올리는 단계 / 라운드 사이
+    const pl = v.place, cur = pl && pl.cur;
+    const rows = pl.rows.map((r) => {
+      const color = r.color || (r.chip === 'rainbow' ? 'rainbow' : r.chip);
+      const st = { done: '완료', turn: '차례', pass: '패스', wait: '대기' }[r.status];
+      return `<div class="row ${r.id === v.me ? 'me' : ''} ${r.status === 'turn' ? 'turn' : ''} ${r.status === 'done' ? 'out' : ''}">
+        <span class="nm">${nm(r.id)}</span><span class="dot ${color}"></span><span class="rk">${r.card}</span><span class="meta">${st}</span></div>`;
+    }).join('');
+    let action = '';
+    if (cur && cur.id === v.me) {
+      const btns = cur.chip === 'rainbow'
+        ? H.COLORS.map((c) => `<button class="hchip ${c}" data-act="hvoPlace" data-v="${c}">${cname(c)}에 올리기 <small>${sumOf(c)}→${sumOf(c) + cur.card}</small></button>`).join('')
+        : `<button class="hchip ${cur.chip}" data-act="hvoPlace" data-v="${cur.chip}">${cname(cur.chip)}에 올리기 <small>${sumOf(cur.chip)}→${sumOf(cur.chip) + cur.card}</small></button>`;
+      action = `<div class="card-box"><h3>내 차례 · 큐브 ${cur.card}</h3><div class="hchips">${btns}</div>
+        ${cur.canPass ? '<button class="btn secondary" data-act="hvoPass">패스 (뒤로 미루기, 라운드당 1회)</button>' : '<p class="muted center">패스는 이미 썼거나 불가합니다</p>'}</div>`;
+    } else if (cur) action = `<p class="sub">${nm(cur.id)} 차례…</p>`;
+    else action = '<p class="sub">라운드 종료</p>';
+    $app.innerHTML = `${head}
+      <div class="timer ${sec <= 5 ? 'low' : ''}" id="timer">${cur ? sec : '·'}</div>
+      ${peds}
+      <div class="card-box"><h3>공개 · 올리는 순서</h3><div class="list">${rows}</div></div>
+      ${action}${feed}${score}${flash}`;
+  }
+
   /* ---------- 온라인 기억포커 ---------- */
   function hostStart() {
     if (net.role !== 'host' || net.phase !== 'lobby' || net.players.length < 2) return;
@@ -1080,6 +1253,9 @@
     g.duelTimer = null;
     g.duel = null;
     if (g.hsr) { g.hsr.driver.stop(); g.hsr = null; }
+    if (g.h13Timer) clearInterval(g.h13Timer);
+    g.h13Timer = null;
+    g.h13 = null;
     g.curGame = resolveOnlineGame(g);
     const final = g.round === g.total;
     const msg = {
@@ -1105,6 +1281,7 @@
     net.phase = 'playing';
     if (DUEL_GAMES.includes(g.curGame)) return duelBegin(g);
     if (g.curGame === 'hitstay') return hsRoundBegin(g);
+    if (g.curGame === 'heavy13') return h13Begin(g);
     g.dealt = Poker.deal();
     g.subs = {};
     g.finished = false;
@@ -1153,7 +1330,7 @@
 
   function hostMaybeFinish() {
     const g = net.game;
-    if (!g || g.finished || g.duel || g.hsr) return; // 1:1 대결·HIT, STAY는 자체 진행(끊기면 자동 행동)
+    if (!g || g.finished || g.duel || g.hsr || g.h13) return; // 1:1 대결·HIT, STAY는 자체 진행(끊기면 자동 행동)
     const isHere = (id) => id === 'h' || net.conns[id] || (g.players.find((p) => p.id === id) || {}).ai;
     const connected = g.alive.filter(isHere);
     if (connected.every((id) => g.subs[id])) hostFinish();
@@ -1300,6 +1477,7 @@
     ol = ol || {};
     ol.phase = 'result';
     gdo = null;
+    hvo = null;
     const host = net.role === 'host';
     const mine = (results.find((r) => r.id === net.myId) || {}).picks || [];
     const amIn = results.some((r) => r.id === net.myId);
@@ -1308,7 +1486,7 @@
       .map((r) => `<div class="row ${r.id === net.myId ? 'me' : ''} ${eliminated.includes(r.id) ? 'out' : ''}">
         <span class="rk">${r.rank}</span>
         <span class="nm">${esc(r.name)}</span>
-        ${m.hsr ? `<span class="meta">칩 ${m.hsr.chips[r.id]}</span>` : m.duel ? `<span class="meta">${m.duel.score[r.id] || 0}점${m.duel.forfeit === r.id ? ' · 기권' : ''}</span>` : r.picks ? `<span class="cards">${r.picks.map((i) => cardHtml(dealt.grid[i], 'sm')).join('')}</span><span class="meta">${r.hand}</span>` : '<span class="meta">미제출</span>'}
+        ${m.h13 ? `<span class="meta">벌점 ${m.h13.penalty[r.id]}</span>` : m.hsr ? `<span class="meta">칩 ${m.hsr.chips[r.id]}</span>` : m.duel ? `<span class="meta">${m.duel.score[r.id] || 0}점${m.duel.forfeit === r.id ? ' · 기권' : ''}</span>` : r.picks ? `<span class="cards">${r.picks.map((i) => cardHtml(dealt.grid[i], 'sm')).join('')}</span><span class="meta">${r.hand}</span>` : '<span class="meta">미제출</span>'}
         ${eliminated.includes(r.id) ? '<span class="badge-out">탈락</span>' : ''}
       </div>`)
       .join('');
@@ -1321,7 +1499,7 @@
       <div class="topbar"><span class="pill">${round} / ${total}판 결과</span><span class="pill">${esc(m.game || '기억포커')}</span></div>
       <div class="center">${headline}</div>
       ${amIn && meOut && !finished ? '<div class="notice">탈락했습니다. 남은 판은 관전합니다.</div>' : ''}
-      ${m.hsr ? hsResultBody(m) : m.duel ? duelResultBody(m) : `<div class="card-box">
+      ${m.h13 ? h13ResultBody(m) : m.hsr ? hsResultBody(m) : m.duel ? duelResultBody(m) : `<div class="card-box">
         <h3>공유 카드</h3>
         <div class="shared">${dealt.shared.map((c) => cardHtml(c)).join('')}</div>
         <h3>정답 격자</h3>
@@ -1337,6 +1515,7 @@
   function olIntro(m) {
     ol = { phase: 'intro' };
     gdo = null;
+    hvo = null;
     const meIn = m.alive.includes(net.myId);
     const until = Date.now() + 5000;
     const sec = () => Math.max(0, Math.ceil((until - Date.now()) / 1000));
@@ -3191,6 +3370,16 @@
       gdo.selBin = i;
       gdoRender();
     },
+    hvoCard: (el) => { if (hvo && hvo.v.phase === 'submit' && hvo.v.hand) { hvo.sel.card = +el.dataset.v; hvoRender(); } },
+    hvoChip: (el) => { if (hvo && hvo.v.phase === 'submit' && hvo.v.hand) { hvo.sel.chip = el.dataset.v; hvoRender(); } },
+    hvoSubmit: () => {
+      if (!hvo || hvo.v.phase !== 'submit' || hvo.sel.card === null || !hvo.sel.chip) return;
+      const { card, chip } = hvo.sel;
+      hvo.sel = { card: null, chip: null };
+      hvoSend({ type: 'submit', card, chip });
+    },
+    hvoPlace: (el) => { if (hvo && hvo.v.phase === 'place') hvoSend({ type: 'place', color: el.dataset.v }); },
+    hvoPass: () => { if (hvo && hvo.v.phase === 'place') hvoSend({ type: 'pass' }); },
     cloColor: (el) => {
       if (!gdo || gdo.v.kind !== 'colorlink' || !gdo.v.myTurn) return;
       gdo.selColor = +el.dataset.v;
