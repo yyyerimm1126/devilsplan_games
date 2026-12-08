@@ -104,8 +104,8 @@
   /* ---------- 온라인 방 (PeerJS: 방장 브라우저가 서버 역할) ---------- */
   const NET_PREFIX = 'dvp26-';
   const MAX_ROOM = 8;
-  const ONLINE_GAMES = ['memorypoker', 'gradation']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
-  const DUEL_GAMES = ['gradation']; // 남은 인원이 2명일 때만 하는 1:1 게임
+  const ONLINE_GAMES = ['memorypoker', 'gradation', 'colorlink']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
+  const DUEL_GAMES = ['gradation', 'colorlink']; // 남은 인원이 2명일 때만 하는 1:1 게임
   // 방장이 정하는 방 설정: 최대 인원, 판 수, 게임 정하기(랜덤 / 판마다 직접 선택)
   const roomCfg = { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament', hsMax: 5, hsMode: 'quick' };
   const net = { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null, chat: [], draft: '', token: null, tokens: {}, hs: null, hsOver: false, settings: { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament' } };
@@ -187,7 +187,7 @@
           <button class="${roomCfg.mode === 'pick' ? 'on' : ''}" data-act="roomMode" data-v="pick">판마다 직접 선택</button>
         </div>
         ${roomCfg.mode === 'pick' ? `<div class="pick-list">${pickRows}</div>` : '<p class="muted">판마다 게임이 무작위로 정해져요.</p>'}
-        <p class="muted">지금 같이 할 수 있는 게임: ${ONLINE_GAMES.map((id) => Core.GAMES[id].name).join(', ')} (나머지는 준비 중)<br>그라데이션은 1:1 게임이라 남은 인원이 2명인 판에서만 열려요. 다른 판에 고르면 기억포커로 진행돼요.</p>`}
+        <p class="muted">지금 같이 할 수 있는 게임: ${ONLINE_GAMES.map((id) => Core.GAMES[id].name).join(', ')} (나머지는 준비 중)<br>그라데이션·컬러 링크는 1:1 게임이라 남은 인원이 2명인 판에서만 열려요. 다른 판에 고르면 기억포커로 진행돼요.</p>`}
         ${err ? `<p class="notice">${esc(err)}</p>` : ''}
         <button class="btn" data-act="createRoomGo">방 만들기</button>
       </div>
@@ -588,13 +588,15 @@
   // 방장 브라우저가 규칙을 판정하고(GradDuel), 각자에게는 "그 사람이 봐도 되는 정보"만 보낸다.
   const DUEL_LV = { low: 'easy', mid: 'normal', high: 'hard' };
 
+  const duelEng = () => (net.game && net.game.curGame === 'colorlink' ? CLDuel : GradDuel);
+
   function duelBegin(g) {
     const pl = g.alive.map((id) => g.players.find((p) => p.id === id));
     const mk = (p) => ({ id: p.id, name: p.name, ai: !!p.ai, level: DUEL_LV[p.level] || 'normal' });
     g.finished = false;
     g.subs = {};
     g.hard = Infinity;
-    g.duel = GradDuel.create(mk(pl[0]), mk(pl[1]), Date.now());
+    g.duel = duelEng().create(mk(pl[0]), mk(pl[1]), Date.now());
     gdo = null;
     duelPush();
     g.duelTimer = setInterval(duelTick, 250);
@@ -604,16 +606,16 @@
     const g = net.game;
     if (!g || !g.duel) return;
     const now = Date.now();
-    Object.entries(net.conns).forEach(([id, c]) => send(c, { t: 'gdv', v: GradDuel.view(g.duel, id, now) }));
-    gdoOnView(GradDuel.view(g.duel, 'h', now));
+    Object.entries(net.conns).forEach(([id, c]) => send(c, { t: 'gdv', v: duelEng().view(g.duel, id, now) }));
+    gdoOnView(duelEng().view(g.duel, 'h', now));
   }
 
   function duelTick() {
     const g = net.game;
     if (!g || !g.duel || g.finished) return;
     const D = g.duel;
-    [D.side.a, D.side.b].forEach((p) => { if (!p.ai && p.id !== 'h' && !net.conns[p.id]) GradDuel.forfeit(D, p.id); }); // 연결이 끊기면 기권패
-    const changed = GradDuel.tick(D, Date.now());
+    [D.side.a, D.side.b].forEach((p) => { if (!p.ai && p.id !== 'h' && !net.conns[p.id]) duelEng().forfeit(D, p.id); }); // 연결이 끊기면 기권패
+    const changed = duelEng().tick(D, Date.now());
     if (D.over) return duelConclude(g); // 끝난 대결은 화면을 다시 그리지 않고 바로 결과로
     if (changed) duelPush();
   }
@@ -621,7 +623,7 @@
   function duelConclude(g) {
     if (g.duelTimer) clearInterval(g.duelTimer);
     g.duelTimer = null;
-    const sm = GradDuel.summary(g.duel);
+    const sm = duelEng().summary(g.duel);
     const nameOf = (id) => (g.players.find((p) => p.id === id) || {}).name;
     hostConclude([sm.winnerId, sm.loserId].map((id, i) => ({ id, name: nameOf(id), rank: i + 1 })), { duel: sm });
   }
@@ -629,7 +631,7 @@
   function duelAct(id, a) {
     const g = net.game;
     if (!g || !g.duel || g.finished) return;
-    const r = GradDuel.act(g.duel, id, a, Date.now());
+    const r = duelEng().act(g.duel, id, a, Date.now());
     if (!r.ok) {
       if (id === 'h') gdoFlash(r.err);
       else if (net.conns[id]) send(net.conns[id], { t: 'gderr', err: r.err });
@@ -643,6 +645,7 @@
     const d = m.duel;
     const nm = (id) => esc((m.results.find((r) => r.id === id) || {}).name || '');
     const w = d.winnerId, l = d.loserId;
+    if (d.game === 'colorlink') return `<div class="card-box hist"><h3>대결 기록</h3><p>판: ${esc(d.map)}</p><p>${esc(d.reason)}</p></div>`;
     const hist = d.history.length
       ? d.history.map((h) => `<p>R${h.round} · ${nm(w)} <b>${h[w]}</b> vs <b>${h[l]}</b> ${nm(l)} · ${h.winner ? nm(h.winner) + ' 1점' : '무승부'}</p>`).join('')
       : '<p class="muted">기록 없음</p>';
@@ -655,6 +658,7 @@
 
   function gdoOnView(v) {
     if (v.phase === 'done') return; // 결과 화면이 곧 뜬다
+    if (v.kind === 'colorlink') return cloOnView(v);
     const prev = gdo;
     const fresh = !prev || prev.games !== v.games || (prev.phase !== 'arrange' && v.phase === 'arrange');
     gdo = prev || { myArr: [], selBin: null, flash: '' };
@@ -670,6 +674,206 @@
     if (phaseChanged) window.scrollTo(0, 0);
   }
 
+  /* ---------- 온라인 1:1 대결 (컬러 링크) 화면 ---------- */
+  // 판·말은 모두 공개 정보. 증명 경로는 증명하는 사람이 화면에서 그리고, "증명 완료"를 누를 때만 방장에게 보낸다.
+  function cloSt() {
+    const v = gdo.v;
+    if (!gdo.board || gdo.boardId !== v.mapId) { gdo.board = ColorLink.makeBoard(v.mapId); gdo.boardId = v.mapId; }
+    return { cells: v.cells, counts: v.counts, board: gdo.board };
+  }
+
+  function cloOnView(v) {
+    const prev = gdo && gdo.v && gdo.v.kind === 'colorlink' ? gdo : null;
+    const was = prev ? prev.v : null;
+    gdo = prev || { pending: [], selColor: null, msg: '', proof: { paths: {}, sel: null }, flash: '', dragging: false, dragLast: -1 };
+    if (!was || was.moves !== v.moves || was.phase !== v.phase || !v.myTurn) { gdo.pending = []; gdo.selColor = null; }
+    if (!was || (was.phase !== 'proof' && v.phase === 'proof')) { gdo.proof = { paths: {}, sel: null }; gdo.msg = ''; gdo.liveSent = ''; }
+    const phaseChanged = !was || was.phase !== v.phase;
+    gdo.v = v;
+    gdo.at = Date.now();
+    gdo.phase = v.phase;
+    if (!prev) {
+      stopTicker();
+      ticker = setInterval(gdoTick, 250);
+      clProofHandlers.down = (e, idx) => {
+        if (!gdo || gdo.v.kind !== 'colorlink' || !gdo.v.iProve || gdo.v.phase !== 'proof') return;
+        gdo.dragging = e.pointerType === 'mouse';
+        gdo.dragLast = idx;
+        cloProofTap(idx, false);
+      };
+      clProofHandlers.move = (e, idx) => {
+        if (!gdo || gdo.v.kind !== 'colorlink' || !gdo.dragging || idx === gdo.dragLast || gdo.v.phase !== 'proof') return;
+        gdo.dragLast = idx;
+        cloProofTap(idx, true);
+      };
+      clProofHandlers.up = () => { if (gdo) { gdo.dragging = false; gdo.dragLast = -1; } };
+    }
+    cloRender();
+    if (phaseChanged) window.scrollTo(0, 0);
+  }
+
+  function cloTick() {
+    const v = gdo.v, sec = Math.ceil(gdoLeft() / 1000);
+    const t = document.getElementById('timer');
+    if (t) {
+      t.textContent = v.phase === 'proof' ? fmtTime(sec) : sec;
+      t.classList.toggle('low', sec <= (v.phase === 'proof' ? 15 : 10));
+    }
+  }
+
+  function cloBoardSvg(mode, paths) {
+    const v = gdo.v, St = cloSt(), B = St.board, CLN = ColorLink;
+    const CELL = Math.min(64, Math.floor(600 / Math.max(B.R, B.C))), PADD = 10;
+    const W = B.C * CELL + PADD * 2, H = B.R * CELL + PADD * 2;
+    const X = (i) => PADD + (i % B.C) * CELL + CELL / 2, Y = (i) => PADD + Math.floor(i / B.C) * CELL + CELL / 2;
+    const letterFill = (c) => (CL_DARK_TEXT.includes(c) ? '#14161c' : '#fff');
+    let s = `<svg class="board" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="${H}" rx="10" fill="#2b2358"/>${clDefs()}`;
+    for (let i = 0; i < B.N; i++) {
+      if (!B.mask[i]) continue;
+      const attr = mode === 'place' ? `data-act="cloCell" data-i="${i}"` : mode === 'proof' ? `data-cl-proof data-i="${i}"` : '';
+      s += `<rect x="${PADD + (i % B.C) * CELL}" y="${PADD + Math.floor(i / B.C) * CELL}" width="${CELL}" height="${CELL}" fill="#cfd3da" stroke="#8b919d" ${attr}/>`;
+    }
+    if (paths) {
+      const pcs = CLN.piecesOf(St);
+      Object.keys(paths).forEach((c) => {
+        const p = paths[c];
+        if (!p || p.length < 2) return;
+        const pts = p.map((i) => `${X(i)},${Y(i)}`).join(' ');
+        s += `<polyline points="${pts}" fill="none" stroke="${CL_COLORS[c]}" stroke-width="${CELL * 0.3}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.85" pointer-events="none"/>`;
+        if (mode === 'result') s += `<polyline points="${pts}" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="clflow" pointer-events="none"/>`;
+        const end = p[p.length - 1];
+        if (pcs[c].length === 1 && p.length > 1 && St.cells[end] === -1) s += `<circle cx="${X(end)}" cy="${Y(end)}" r="${CELL * 0.3}" fill="none" stroke="${CL_COLORS[c]}" stroke-width="3" stroke-dasharray="4 3" pointer-events="none"/><text x="${X(end)}" y="${Y(end) + 4}" text-anchor="middle" font-size="${CELL * 0.3}" font-weight="800" fill="${CL_COLORS[c]}" pointer-events="none">${CLN.LETTERS[c]}</text>`;
+      });
+    }
+    for (let i = 0; i < B.N; i++) {
+      const c = St.cells[i];
+      if (c < 0) continue;
+      const ring = v.flash.includes(i) ? `<circle cx="${X(i)}" cy="${Y(i)}" r="${CELL * 0.46}" fill="none" stroke="#fff" stroke-width="3" class="clpulse" pointer-events="none"/>` : '';
+      s += `${ring}<circle cx="${X(i)}" cy="${Y(i)}" r="${CELL * 0.36}" fill="url(#clb${c})" stroke="rgba(0,0,0,0.25)" stroke-width="1" pointer-events="none"/><text x="${X(i)}" y="${Y(i) + CELL * 0.12}" text-anchor="middle" font-size="${CELL * 0.36}" font-weight="800" fill="${letterFill(c)}" pointer-events="none">${CLN.LETTERS[c]}</text>`;
+    }
+    gdo.pending.forEach((p) => {
+      s += `<circle cx="${X(p.cell)}" cy="${Y(p.cell)}" r="${CELL * 0.36}" fill="url(#clb${p.color})" fill-opacity="0.8" stroke="#fff" stroke-width="2.5" stroke-dasharray="5 3" pointer-events="none"/><text x="${X(p.cell)}" y="${Y(p.cell) + CELL * 0.12}" text-anchor="middle" font-size="${CELL * 0.36}" font-weight="800" fill="${letterFill(p.color)}" pointer-events="none">${CLN.LETTERS[p.color]}</text>`;
+    });
+    if (mode === 'proof' && gdo.proof.sel !== null) {
+      const p = gdo.proof.paths[gdo.proof.sel];
+      if (p && p.length) s += `<circle cx="${X(p[p.length - 1])}" cy="${Y(p[p.length - 1])}" r="${CELL * 0.14}" fill="#fff" pointer-events="none"/>`;
+    }
+    return s + '</svg>';
+  }
+
+  function cloPalette(selectable) {
+    const v = gdo.v;
+    return `<div class="clpal">${ColorLink.LETTERS.split('').map((L, c) => {
+      const left = ColorLink.CFG.PER_COLOR - v.counts[c] - gdo.pending.filter((p) => p.color === c).length;
+      const dis = !selectable || left <= 0;
+      return `<button class="clchip ${gdo.selColor === c ? 'sel' : ''}" style="--c:${CL_COLORS[c]};color:${CL_DARK_TEXT.includes(c) ? '#14161c' : '#fff'}" data-act="cloColor" data-v="${c}" ${dis ? 'disabled' : ''}>${L}<small>×${Math.max(0, left)}</small></button>`;
+    }).join('')}</div>`;
+  }
+
+  function cloProofComplete(c) {
+    const p = gdo.proof.paths[c];
+    if (!p || p.length < ColorLink.CFG.MIN_LEN) return false;
+    const St = cloSt(), pieces = ColorLink.piecesOf(St)[c];
+    if (pieces.length === 2) return St.cells[p[p.length - 1]] === c && p[p.length - 1] !== p[0];
+    return true;
+  }
+
+  function cloProofTap(i, fromDrag) {
+    const St = cloSt(), proof = gdo.proof, board = St.board;
+    gdo.msg = '';
+    const c0 = St.cells[i];
+    const sel = proof.sel;
+    if (c0 >= 0 && c0 !== sel) {
+      proof.sel = c0;
+      if (!(proof.paths[c0] && proof.paths[c0].length)) proof.paths[c0] = [i];
+      return cloRender();
+    }
+    if (sel === null) { gdo.msg = '먼저 색을 고르거나 말을 누르세요'; return cloRender(); }
+    let path = proof.paths[sel] || [];
+    if (!path.length) {
+      if (c0 === sel) proof.paths[sel] = [i];
+      else gdo.msg = '이 색의 말에서 시작하세요';
+      return cloRender();
+    }
+    const idx = path.indexOf(i);
+    if (idx >= 0) {
+      if (fromDrag) return;
+      path = idx === path.length - 1 ? path.slice(0, -1) : path.slice(0, idx + 1);
+      proof.paths[sel] = path;
+      return cloRender();
+    }
+    const lastCell = path[path.length - 1];
+    if (!board.adj[lastCell].includes(i)) { if (!fromDrag) { gdo.msg = '바로 옆 칸으로만 이을 수 있어요'; cloRender(); } return; }
+    if (path.length > 1 && St.cells[lastCell] === sel) { gdo.msg = '이미 연결됐어요. 마지막 칸을 눌러 되돌리세요'; return cloRender(); }
+    for (const k of Object.keys(proof.paths)) {
+      if (+k !== sel && proof.paths[k].includes(i)) { gdo.msg = `${ColorLink.LETTERS[+k]} 경로와 겹쳐요`; return cloRender(); }
+    }
+    proof.paths[sel] = path.concat(i);
+    cloRender();
+  }
+
+  function cloRender() {
+    const v = gdo.v, CLN = ColorLink, CFG = CLN.CFG;
+    if (v.phase === 'proof' && v.iProve) { // 그리는 경로를 상대 화면에도 실시간으로 보낸다
+      const j = JSON.stringify(gdo.proof.paths);
+      if (j !== gdo.liveSent) { gdo.liveSent = j; gdoSend({ type: 'proofProgress', paths: gdo.proof.paths }); }
+    }
+    const me = esc(v.names.me), op = esc(v.names.opp);
+    const sec = Math.ceil(gdoLeft() / 1000);
+    const St = cloSt();
+    const bn = esc(gdo.board.name);
+    const note = [gdo.flash, gdo.msg].filter(Boolean).map((t) => `<div class="notice">${esc(t)}</div>`).join('');
+    const declName = v.declarer === 'me' ? me : op;
+    const tm = (low, t) => `<div class="timer ${low ? 'low' : ''}" id="timer">${t}</div>`;
+    const spec = v.spectator ? '<p class="muted center">관전 중</p>' : '';
+
+    if (v.phase === 'place') {
+      const mine = v.myTurn, need = v.need;
+      const myT = v.turnIsMe;
+      $app.innerHTML = `${clHead({ name: me, act: myT, status: myT ? '배치 중' : '' }, { name: op, act: !myT, status: myT ? '' : '배치 중' }, `${mine ? '내 차례' : (myT ? me : op) + ' 차례'} · ${bn}`, tm(sec <= 10, sec))}
+        <p class="sub">${mine ? `서로 다른 색의 말 <b>${need}개</b>를 배치하세요` : v.spectator ? '두 사람의 대결을 지켜보는 중' : `${op} 생각 중…`}</p>
+        ${note}${spec}
+        <div class="clplay">${cloBoardSvg(mine ? 'place' : null)}
+          ${v.spectator ? '' : `<div class="clside"><div class="clsidehd"><span>남은 말</span><span>배치 <b>${gdo.pending.length} / ${need}</b></span></div>
+            ${cloPalette(mine)}
+            <div class="seg"><button data-act="cloUndo" ${mine && gdo.pending.length ? '' : 'disabled'}>초기화</button><button class="primary" data-act="cloConfirm" ${mine && gdo.pending.length === need ? '' : 'disabled'}>배치 확정</button></div>
+            <button class="btn danger" data-act="cloDecl" ${mine && v.moves > 0 ? '' : 'disabled'}>불가능 선언</button>
+            <p class="muted">연결이 불가능해 보이면 말을 놓는 대신 선언하세요. 선언하면 상대가 ${CFG.PROOF_SEC}초 안에 증명해야 해요.</p></div>`}</div>`;
+    } else if (v.phase === 'proof') {
+      const proverMe = v.proverIsMe;
+      const head = clHead({ name: me, act: proverMe, status: proverMe ? '증명 중' : '선언' }, { name: op, act: !proverMe, status: proverMe ? '선언' : '증명 중' }, `${declName}: 불가능 선언! · ${bn}`, tm(sec <= 15, fmtTime(sec)));
+      if (v.iProve) {
+        const pres = CLN.piecesOf(St).map((p, c) => (p.length ? c : -1)).filter((c) => c >= 0);
+        const doneN = pres.filter(cloProofComplete).length;
+        const chips = pres.map((c) => {
+          const p = gdo.proof.paths[c] || [];
+          return `<button class="clchip ${gdo.proof.sel === c ? 'sel' : ''}" style="--c:${CL_COLORS[c]};color:${CL_DARK_TEXT.includes(c) ? '#14161c' : '#fff'}" data-act="cloProofColor" data-v="${c}">${CLN.LETTERS[c]}<small>${cloProofComplete(c) ? '✓' : p.length}</small></button>`;
+        }).join('');
+        $app.innerHTML = `${head}
+          <p class="sub">모든 색을 이어 증명하세요 · 연결 완료 ${doneN}/${pres.length}</p>
+          ${note}
+          <div class="clplay">${cloBoardSvg('proof', gdo.proof.paths)}
+            <div class="clside"><div class="clsidehd"><span>색을 눌러 이어요</span><span>${doneN}/${pres.length}</span></div>
+              <div class="clpal">${chips}</div>
+              <p class="muted">말을 누르고 이웃 칸을 차례로 누르세요(마우스는 드래그). 마지막 칸을 누르면 한 칸 되돌려요. 말이 하나뿐인 색은 ${CFG.MIN_LEN}칸 이상 이으면 끝칸이 가상의 짝이에요.</p>
+              <div class="seg"><button data-act="cloProofDel" ${gdo.proof.sel !== null ? '' : 'disabled'}>선택 경로 삭제</button><button data-act="cloProofReset">전체 초기화</button></div>
+              <button class="btn" data-act="cloProofDone" ${doneN === pres.length && pres.length ? '' : 'disabled'}>증명 완료</button>
+              <button class="btn danger" data-act="cloProofGiveUp">기권 (증명 포기)</button></div></div>`;
+      } else {
+        $app.innerHTML = `${head}
+          <p class="sub">${v.spectator ? `${proverMe ? me : op}이(가) 연결을 증명하는 중…` : `${op}이(가) 연결 경로를 증명하는 중…`}</p>${spec}
+          <div class="clplay">${cloBoardSvg(null, v.live)}</div>`;
+      }
+    } else if (v.phase === 'result') {
+      const head = v.spectator ? `${v.winner === 'me' ? me : op} 승리` : v.winner === 'me' ? '승리!' : '패배';
+      $app.innerHTML = `${clHead({ name: me, act: v.winner === 'me', status: '' }, { name: op, act: v.winner === 'opp', status: '' }, bn, '')}
+        <h2 class="center ${v.winner === 'opp' && !v.spectator ? 'boom' : ''}">${head}</h2>
+        <p class="sub">${esc(v.reason)}</p>
+        <div class="clplay">${cloBoardSvg('result', v.resultPaths)}</div>
+        <p class="muted center">잠시 후 결과 화면으로 넘어가요.</p>`;
+    }
+  }
+
   function gdoFlash(msg) {
     if (!gdo) return;
     gdo.flash = msg;
@@ -680,6 +884,7 @@
 
   function gdoTick() {
     if (!gdo) return;
+    if (gdo.v.kind === 'colorlink') return cloTick();
     const v = gdo.v, sec = Math.ceil(gdoLeft() / 1000);
     const t = document.getElementById('timer');
     if (t) {
@@ -697,6 +902,7 @@
 
   function gdoRender() {
     if (!gdo) return;
+    if (gdo.v.kind === 'colorlink') return cloRender();
     const v = gdo.v, GE = Gradation, V = GradView;
     const me = esc(v.names.me), op = esc(v.names.opp);
     const sec = Math.ceil(gdoLeft() / 1000);
@@ -1947,7 +2153,7 @@
       const a = WG.analyze(G);
       const X = (c) => PAD + c * CELL, Y = (r) => PAD + r * CELL;
       let s = `<svg class="board" viewBox="0 0 ${SIZE} ${SIZE}" xmlns="http://www.w3.org/2000/svg">`;
-      s += `<rect x="0" y="0" width="${SIZE}" height="${SIZE}" rx="10" fill="#1e212b"/>`;
+      s += `<rect x="0" y="0" width="${SIZE}" height="${SIZE}" rx="10" fill="#2b2358"/>${clDefs()}`;
       for (let r = 0; r < WG.N; r++) {
         for (let c = 0; c < WG.N; c++) {
           const reg = a.regions[a.cellRegion[r][c]];
@@ -2423,7 +2629,16 @@
   /* ---------- 컬러 링크 ---------- */
   const clCfg = { level: 'normal', map: 'random', mode: 'single' };
   const CL_COLORS = ['#e5484d', '#f76b15', '#f5d90a', '#99d52a', '#30a46c', '#12a594', '#05a2c2', '#3e63dd', '#6e56cf', '#ab4aba', '#d6409f', '#a18072', '#8b8d98', '#eeeeee'];
-  const CL_DARK_TEXT = [2, 3, 13, 12]; // 밝은 색은 어두운 글자
+  const CL_DARK_TEXT = [2, 3, 13, 12];
+  // 컬러 링크 공용 머리글: 두 선수 카드 + 가운데 타이머
+  function clHead(L, R, label, timerHtml) {
+    const card = (p) => `<div class="clplayer ${p.act ? 'act' : ''}"><b>${p.name}</b><small>${p.status || ''}</small></div>`;
+    return `<div class="clhead">${card(L)}<div class="cltimer"><small>${label || ''}</small>${timerHtml || ''}</div>${card(R)}</div>`;
+  }
+  function clDefs() {
+    const mix = (hex, t, to) => '#' + [1, 3, 5].map((k) => Math.round(parseInt(hex.substr(k, 2), 16) * (1 - t) + to * t).toString(16).padStart(2, '0')).join('');
+    return '<defs>' + CL_COLORS.map((h, c) => `<radialGradient id="clb${c}" cx="38%" cy="30%" r="75%"><stop offset="0" stop-color="${mix(h, 0.6, 255)}"/><stop offset="0.45" stop-color="${h}"/><stop offset="1" stop-color="${mix(h, 0.45, 0)}"/></radialGradient>`).join('') + '</defs>';
+  } // 밝은 색은 어두운 글자
 
   function clStart() {
     const seg = (items, cur, act) =>
@@ -2517,14 +2732,14 @@
     /* ---------- 그리기 ---------- */
     function boardSvg(mode, paths) {
       const B = board;
-      const CELL = Math.min(44, Math.floor(330 / Math.max(B.R, B.C))), PADD = 8;
+      const CELL = Math.min(64, Math.floor(600 / Math.max(B.R, B.C))), PADD = 10;
       const W = B.C * CELL + PADD * 2, H = B.R * CELL + PADD * 2;
       const X = (i) => PADD + (i % B.C) * CELL + CELL / 2, Y = (i) => PADD + Math.floor(i / B.C) * CELL + CELL / 2;
-      let s = `<svg class="board" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="${H}" rx="10" fill="#1e212b"/>`;
+      let s = `<svg class="board" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="${H}" rx="10" fill="#2b2358"/>${clDefs()}`;
       for (let i = 0; i < B.N; i++) {
         if (!B.mask[i]) continue;
         const attr = mode === 'place' ? `data-act="clCell" data-i="${i}"` : mode === 'proof' ? `data-cl-proof data-i="${i}"` : '';
-        s += `<rect x="${PADD + (i % B.C) * CELL}" y="${PADD + Math.floor(i / B.C) * CELL}" width="${CELL}" height="${CELL}" fill="#272b38" stroke="#14161c" ${attr}/>`;
+        s += `<rect x="${PADD + (i % B.C) * CELL}" y="${PADD + Math.floor(i / B.C) * CELL}" width="${CELL}" height="${CELL}" fill="#cfd3da" stroke="#8b919d" ${attr}/>`;
       }
       // 경로 (코드로 실시간 생성)
       if (paths) {
@@ -2544,11 +2759,11 @@
         const c = St.cells[i];
         if (c < 0) continue;
         const ring = flash.includes(i) ? `<circle cx="${X(i)}" cy="${Y(i)}" r="${CELL * 0.46}" fill="none" stroke="#fff" stroke-width="3" class="clpulse" pointer-events="none"/>` : '';
-        s += `${ring}<circle cx="${X(i)}" cy="${Y(i)}" r="${CELL * 0.36}" fill="${CL_COLORS[c]}" stroke="#14161c" stroke-width="2" pointer-events="none"/><text x="${X(i)}" y="${Y(i) + CELL * 0.12}" text-anchor="middle" font-size="${CELL * 0.36}" font-weight="800" fill="${CL_DARK_TEXT.includes(c) ? '#14161c' : '#fff'}" pointer-events="none">${CLN.LETTERS[c]}</text>`;
+        s += `${ring}<circle cx="${X(i)}" cy="${Y(i)}" r="${CELL * 0.36}" fill="url(#clb${c})" stroke="rgba(0,0,0,0.25)" stroke-width="1" pointer-events="none"/><text x="${X(i)}" y="${Y(i) + CELL * 0.12}" text-anchor="middle" font-size="${CELL * 0.36}" font-weight="800" fill="${CL_DARK_TEXT.includes(c) ? '#14161c' : '#fff'}" pointer-events="none">${CLN.LETTERS[c]}</text>`;
       }
       // 배치 대기 중인 말 (아직 확정 전)
       pending.forEach((p) => {
-        s += `<circle cx="${X(p.cell)}" cy="${Y(p.cell)}" r="${CELL * 0.36}" fill="${CL_COLORS[p.color]}" fill-opacity="0.75" stroke="#fff" stroke-width="2.5" stroke-dasharray="5 3" pointer-events="none"/><text x="${X(p.cell)}" y="${Y(p.cell) + CELL * 0.12}" text-anchor="middle" font-size="${CELL * 0.36}" font-weight="800" fill="${CL_DARK_TEXT.includes(p.color) ? '#14161c' : '#fff'}" pointer-events="none">${CLN.LETTERS[p.color]}</text>`;
+        s += `<circle cx="${X(p.cell)}" cy="${Y(p.cell)}" r="${CELL * 0.36}" fill="url(#clb${p.color})" fill-opacity="0.8" stroke="#fff" stroke-width="2.5" stroke-dasharray="5 3" pointer-events="none"/><text x="${X(p.cell)}" y="${Y(p.cell) + CELL * 0.12}" text-anchor="middle" font-size="${CELL * 0.36}" font-weight="800" fill="${CL_DARK_TEXT.includes(p.color) ? '#14161c' : '#fff'}" pointer-events="none">${CLN.LETTERS[p.color]}</text>`;
       });
       // 증명 중 선택한 색의 마지막 칸 강조
       if (mode === 'proof' && proof.sel !== null) {
@@ -2566,25 +2781,28 @@
         .map((L, c) => {
           const left = CLN.CFG.PER_COLOR - St.counts[c] - pending.filter((p) => p.color === c).length;
           const dis = !selectable || left <= 0;
-          return `<button class="clchip ${selColor === c ? 'sel' : ''}" style="background:${CL_COLORS[c]};color:${CL_DARK_TEXT.includes(c) ? '#14161c' : '#fff'}" data-act="clColor" data-v="${c}" ${dis ? 'disabled' : ''}>${L}<small>×${Math.max(0, left)}</small></button>`;
+          return `<button class="clchip ${selColor === c ? 'sel' : ''}" style="--c:${CL_COLORS[c]};color:${CL_DARK_TEXT.includes(c) ? '#14161c' : '#fff'}" data-act="clColor" data-v="${c}" ${dis ? 'disabled' : ''}>${L}<small>×${Math.max(0, left)}</small></button>`;
         })
         .join('')}</div>`;
     }
 
     function render() {
+      const me_ = (act, status) => ({ name: meName, act, status });
+      const op_ = (act, status) => ({ name: oppName, act, status });
+      const bn = board ? esc(board.name) : '';
+      const tm = (cls, v) => `<div class="timer ${cls}" id="timer">${v}</div>`;
       if (phase === 'place') {
         const mineTurn = turn === 'me';
         const need = needNow();
-        $app.innerHTML = `${scoreBar()}
-          <div class="timer ${secLeft() <= 10 ? 'low' : ''}" id="timer">${mineTurn ? secLeft() : '·'}</div>
-          <p class="sub">${mineTurn ? `서로 다른 색 <b>${need}개</b>를 빈칸에 놓으세요 (${pending.length}/${need})` : `${oppName} 생각 중…`}</p>
+        $app.innerHTML = `${clHead(me_(mineTurn, `${sc.me}점${mineTurn ? ' · 배치 중' : ''}`), op_(!mineTurn, `${sc.ai}점${mineTurn ? '' : ' · 배치 중'}`), `${mineTurn ? '내 차례' : oppName + ' 차례'} · ${bn}`, tm(secLeft() <= 10 ? 'low' : '', mineTurn ? secLeft() : '·'))}
+          <p class="sub">${mineTurn ? `서로 다른 색의 말 <b>${need}개</b>를 배치하세요` : `${oppName} 생각 중…`}</p>
           ${msg ? `<div class="notice">${msg}</div>` : ''}
-          ${boardSvg(mineTurn ? 'place' : null)}
-          ${palette(mineTurn)}
-          <div class="seg"><button data-act="clUndo" ${mineTurn && pending.length ? '' : 'disabled'}>배치 취소</button></div>
-          <button class="btn" data-act="clConfirm" ${mineTurn && pending.length === need ? '' : 'disabled'}>배치 확정</button>
-          <button class="btn danger" data-act="clDecl" ${mineTurn && moves > 0 ? '' : 'disabled'}>불가능 선언!</button>
-          <p class="muted center">연결이 불가능해 보이면 말을 놓는 대신 선언하세요. 선언하면 상대가 ${CFG.PROOF_SEC}초 안에 증명해야 해요.</p>`;
+          <div class="clplay">${boardSvg(mineTurn ? 'place' : null)}
+            <div class="clside"><div class="clsidehd"><span>남은 말</span><span>배치 <b>${pending.length} / ${need}</b></span></div>
+              ${palette(mineTurn)}
+              <div class="seg"><button data-act="clUndo" ${mineTurn && pending.length ? '' : 'disabled'}>초기화</button><button class="primary" data-act="clConfirm" ${mineTurn && pending.length === need ? '' : 'disabled'}>배치 확정</button></div>
+              <button class="btn danger" data-act="clDecl" ${mineTurn && moves > 0 ? '' : 'disabled'}>불가능 선언</button>
+              <p class="muted">연결이 불가능해 보이면 말을 놓는 대신 선언하세요. 선언하면 상대가 ${CFG.PROOF_SEC}초 안에 증명해야 해요.</p></div></div>`;
       } else if (phase === 'proof') {
         const pres = CLN.piecesOf(St).map((p, c) => (p.length ? c : -1)).filter((c) => c >= 0);
         const complete = (c) => proofComplete(c);
@@ -2592,24 +2810,23 @@
         const chips = pres
           .map((c) => {
             const p = proof.paths[c] || [];
-            return `<button class="clchip ${proof.sel === c ? 'sel' : ''}" style="background:${CL_COLORS[c]};color:${CL_DARK_TEXT.includes(c) ? '#14161c' : '#fff'}" data-act="clProofColor" data-v="${c}">${CLN.LETTERS[c]}<small>${complete(c) ? '✓ ' : ''}${p.length}칸</small></button>`;
+            return `<button class="clchip ${proof.sel === c ? 'sel' : ''}" style="--c:${CL_COLORS[c]};color:${CL_DARK_TEXT.includes(c) ? '#14161c' : '#fff'}" data-act="clProofColor" data-v="${c}">${CLN.LETTERS[c]}<small>${complete(c) ? '✓' : p.length}</small></button>`;
           })
           .join('');
-        $app.innerHTML = `${scoreBar()}
-          <div class="clwarn">${nameOf(declarer)}: 불가능 선언!</div>
-          <div class="timer ${secLeft() <= 15 ? 'low' : ''}" id="timer">${fmtTime(secLeft())}</div>
+        $app.innerHTML = `${clHead(me_(true, `${sc.me}점 · 증명 중`), op_(false, `${sc.ai}점 · 선언`), `${nameOf(declarer)}: 불가능 선언! · ${bn}`, tm(secLeft() <= 15 ? 'low' : '', fmtTime(secLeft())))}
           <p class="sub">모든 색을 이어 증명하세요 · 연결 완료 ${doneN}/${pres.length}</p>
           ${msg ? `<div class="notice">${msg}</div>` : ''}
-          ${boardSvg('proof', proof.paths)}
-          <div class="clpal">${chips}</div>
-          <p class="muted center">말을 누르고 이웃 칸을 차례로 누르세요(마우스는 드래그). 마지막 칸을 누르면 한 칸 되돌려요. 말이 하나뿐인 색은 ${CFG.MIN_LEN}칸 이상 이으면 끝칸이 가상의 짝이에요.</p>
-          <div class="seg"><button data-act="clProofDel" ${proof.sel !== null ? '' : 'disabled'}>선택한 경로 삭제</button><button data-act="clProofReset">전체 초기화</button></div>
-          <button class="btn" data-act="clProofDone" ${doneN === pres.length && pres.length ? '' : 'disabled'}>증명 완료</button>`;
+          <div class="clplay">${boardSvg('proof', proof.paths)}
+            <div class="clside"><div class="clsidehd"><span>색을 눌러 이어요</span><span>${doneN}/${pres.length}</span></div>
+              <div class="clpal">${chips}</div>
+              <p class="muted">말을 누르고 이웃 칸을 차례로 누르세요(마우스는 드래그). 마지막 칸을 누르면 한 칸 되돌려요. 말이 하나뿐인 색은 ${CFG.MIN_LEN}칸 이상 이으면 끝칸이 가상의 짝이에요.</p>
+              <div class="seg"><button data-act="clProofDel" ${proof.sel !== null ? '' : 'disabled'}>선택 경로 삭제</button><button data-act="clProofReset">전체 초기화</button></div>
+              <button class="btn" data-act="clProofDone" ${doneN === pres.length && pres.length ? '' : 'disabled'}>증명 완료</button>
+              <button class="btn danger" data-act="clProofGiveUp">기권 (증명 포기)</button></div></div>`;
       } else if (phase === 'aiProving') {
-        $app.innerHTML = `${scoreBar()}
-          <div class="clwarn">${nameOf(declarer)}: 불가능 선언!</div>
+        $app.innerHTML = `${clHead(me_(false, `${sc.me}점 · 선언`), op_(true, `${sc.ai}점 · 증명 중`), `${nameOf(declarer)}: 불가능 선언! · ${bn}`, '')}
           <p class="sub">${oppName}: 연결 경로를 찾는 중…</p>
-          ${boardSvg(null)}`;
+          <div class="clplay">${boardSvg(null)}</div>`;
       } else if (phase === 'result') {
         const r = resultInfo;
         const decided = cfg.mode === 'single' || sc[r.winner] >= CFG.WIN_SCORE;
@@ -2618,11 +2835,10 @@
         if (decided) nextHtml = `<button class="btn" data-act="clEnd">결과 보기</button>`;
         else if (loser === 'me') nextHtml = `<p class="sub">내가 졌으니 다음 라운드 순서를 고를 수 있어요</p><div class="seg"><button data-act="clNext" data-v="me">선공으로 시작</button><button data-act="clNext" data-v="ai">후공으로 시작</button></div>`;
         else nextHtml = `<p class="sub">${oppName}: 순서 선택 완료</p><button class="btn" data-act="clNext" data-v="${Math.random() < 0.5 ? 'ai' : 'me'}">다음 라운드</button>`;
-        $app.innerHTML = `${scoreBar()}
+        $app.innerHTML = `${clHead(me_(r.winner === 'me', `${sc.me}점`), op_(r.winner === 'ai', `${sc.ai}점`), `라운드 ${roundNo} · ${bn}`, '')}
           <h2 class="center ${r.winner === 'me' ? '' : 'boom'}">${r.winner === 'me' ? '라운드 승리!' : '라운드 패배'}</h2>
           <p class="sub">${r.reason}</p>
-          ${boardSvg('result', r.paths)}
-          ${nextHtml}`;
+          <div class="clplay">${boardSvg('result', r.paths)}<div class="clside">${nextHtml}</div></div>`;
       }
     }
 
@@ -2851,6 +3067,7 @@
     A.clProofDel = () => { if (phase === 'proof' && proof.sel !== null) { delete proof.paths[proof.sel]; msg = ''; render(); } };
     A.clProofReset = () => { if (phase === 'proof') { proof = { paths: {}, sel: null }; msg = ''; render(); } };
     A.clProofDone = () => { if (phase === 'proof') proofDone(); };
+    A.clProofGiveUp = () => { if (phase === 'proof') finishProof(false, null, `${meName}: 증명을 포기했어요`); };
     A.clNext = (e) => startRound(e.dataset.v);
     A.clEnd = endGame;
 
@@ -2912,6 +3129,59 @@
       if (gdo.v.myUsed[i]) return;
       gdo.selBin = i;
       gdoRender();
+    },
+    cloColor: (el) => {
+      if (!gdo || gdo.v.kind !== 'colorlink' || !gdo.v.myTurn) return;
+      gdo.selColor = +el.dataset.v;
+      gdo.msg = '';
+      cloRender();
+    },
+    cloCell: (el) => {
+      if (!gdo || gdo.v.kind !== 'colorlink' || !gdo.v.myTurn) return;
+      const i = +el.dataset.i, v = gdo.v;
+      gdo.msg = '';
+      const k = gdo.pending.findIndex((q) => q.cell === i);
+      if (k >= 0) { gdo.pending.splice(k, 1); return cloRender(); }
+      if (v.cells[i] !== -1) { gdo.msg = '이미 말이 있는 칸이에요'; return cloRender(); }
+      if (gdo.selColor === null) { gdo.msg = '먼저 아래에서 색을 고르세요'; return cloRender(); }
+      const same = gdo.pending.findIndex((q) => q.color === gdo.selColor);
+      if (same >= 0) gdo.pending.splice(same, 1);
+      if (gdo.pending.length >= v.need) { gdo.msg = `이번 차례에는 ${v.need}개만 놓아요`; return cloRender(); }
+      gdo.pending.push({ cell: i, color: gdo.selColor });
+      gdo.selColor = null;
+      cloRender();
+    },
+    cloUndo: () => { if (gdo && gdo.v.kind === 'colorlink' && gdo.v.myTurn) { gdo.pending = []; gdo.selColor = null; gdo.msg = ''; cloRender(); } },
+    cloConfirm: () => {
+      if (!gdo || gdo.v.kind !== 'colorlink' || !gdo.v.myTurn) return;
+      const err = ColorLink.checkPlacement(cloSt(), gdo.pending, gdo.v.need);
+      if (err) { gdo.msg = err; return cloRender(); }
+      gdoSend({ type: 'place', list: gdo.pending.map((q) => ({ cell: q.cell, color: q.color })) });
+    },
+    cloDecl: () => {
+      if (!gdo || gdo.v.kind !== 'colorlink' || !gdo.v.myTurn || gdo.v.moves === 0) return;
+      gdoSend({ type: 'declare' });
+    },
+    cloProofColor: (el) => {
+      if (!gdo || gdo.v.kind !== 'colorlink' || !gdo.v.iProve) return;
+      const c = +el.dataset.v;
+      gdo.proof.sel = c;
+      const pieces = ColorLink.piecesOf(cloSt())[c];
+      if (!(gdo.proof.paths[c] && gdo.proof.paths[c].length)) gdo.proof.paths[c] = [pieces[0]];
+      gdo.msg = '';
+      cloRender();
+    },
+    cloProofDel: () => { if (gdo && gdo.v.kind === 'colorlink' && gdo.v.iProve && gdo.proof.sel !== null) { delete gdo.proof.paths[gdo.proof.sel]; gdo.msg = ''; cloRender(); } },
+    cloProofReset: () => { if (gdo && gdo.v.kind === 'colorlink' && gdo.v.iProve) { gdo.proof = { paths: {}, sel: null }; gdo.msg = ''; cloRender(); } },
+    cloProofGiveUp: () => {
+      if (!gdo || gdo.v.kind !== 'colorlink' || !gdo.v.iProve) return;
+      gdoSend({ type: 'giveUp' });
+    },
+    cloProofDone: () => {
+      if (!gdo || gdo.v.kind !== 'colorlink' || !gdo.v.iProve) return;
+      const r = ColorLink.validateProof(cloSt(), gdo.proof.paths);
+      if (!r.ok) { gdo.msg = r.errors.slice(0, 3).join(' / '); return cloRender(); }
+      gdoSend({ type: 'proofDone', paths: gdo.proof.paths });
     },
     gdoSubmit: () => {
       if (!gdo || !gdo.v.myTurn || gdo.selBin === null) return;
