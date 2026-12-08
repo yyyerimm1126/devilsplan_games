@@ -475,6 +475,7 @@
     } else if (m.t === 'progress') {
       if (ol) { ol.done = new Set(m.done); olRefresh(); }
     } else if (m.t === 'intro') olIntro(m);
+    else if (m.t === 'cd') hxCountdown();
     else if (m.t === 'final') olFinal(m);
     else if (m.t === 'result') olResult(m);
   }
@@ -1123,82 +1124,42 @@
       const sec = Math.ceil(hvoLeft() / 1000);
       t.textContent = sec;
       t.classList.toggle('low', sec <= (hvo.v.phase === 'submit' ? 10 : 5));
+      h13Bar(hvoLeft());
     }
   }
 
   function hvoRender() {
     if (!hvo) return;
     const v = hvo.v, H = Heavy13;
-    const nm = (id) => esc(v.names[id] || '');
-    const cname = (c) => H.NAME[c];
-    const sec = Math.ceil(hvoLeft() / 1000);
-    const sumOf = (col) => v.peds[col].reduce((a, b) => a + b, 0);
-    const peds = `<div class="peds">${H.COLORS.map((col) => {
-      const sum = sumOf(col);
-      return `<div class="ped ${col}"><b>${cname(col)}</b><span class="sum ${sum >= 10 ? 'hot' : ''}">${sum}<small>/13</small></span>
-        <div class="cubes">${v.peds[col].map((x) => `<i>${x}</i>`).join('') || '<em>비어 있음</em>'}</div></div>`;
-    }).join('')}</div>`;
-    const score = `<div class="seg" style="gap:6px">${v.order.map((id) => `<span class="pill ${id === v.lead ? 'ok' : ''}">${id === v.lead ? '선 ' : ''}${nm(id)} ${v.penalty[id]}점</span>`).join('')}</div>`;
-    const feedLine = (f) => {
-      if (f.t === 'order') return `<b>라운드 ${f.round}</b> 공개 순서: ${f.ids.map(nm).join(' → ')}`;
-      if (f.t === 'pass') return `${nm(f.id)} 패스`;
-      return `${nm(f.id)}: ${cname(f.color)}에 ${f.value}${f.exploded ? ` → <b class="boom">폭발! 큐브 ${f.taken}개 가져가 벌점 +${f.taken}</b>` : ` (합 ${f.total})`}`;
+    const nmv = (id) => esc(v.names[id] || '');
+    const m = {
+      pre: 'hvo', roundText: `${Math.min(v.round + 1, v.rounds)}/${v.rounds}R (세트 ${v.set}/2)${v.spectator ? ' · 관전 중' : ''}`,
+      spectator: v.spectator, peds: v.peds, order: v.order, nm: nmv, lead: v.lead, penalty: v.penalty, me: v.me, phase: v.phase === 'submit' ? 'submit' : 'place',
+      left: hvoLeft(), feedHtml: '', extra: hvo.flash ? `<p class="notice">${esc(hvo.flash)}</p>` : '', seat: {},
     };
-    const feed = v.feed.length ? `<div class="card-box feed">${v.feed.map((f) => `<p>${feedLine(f)}</p>`).join('')}</div>` : '';
-    const flash = hvo.flash ? `<p class="notice">${esc(hvo.flash)}</p>` : '';
-    const head = `<div class="topbar"><span class="pill">무거운 13 · ${Math.min(v.round + 1, v.rounds)}/${v.rounds}R (세트 ${v.set}/2)</span>${v.spectator ? '<span class="pill warn">관전 중</span>' : ''}</div>`;
-
+    const feedLine = (f) => {
+      if (f.t === 'order') return `<b>라운드 ${f.round}</b> 공개 순서: ${f.ids.map(nmv).join(' → ')}`;
+      if (f.t === 'pass') return `${nmv(f.id)} 패스`;
+      return `${nmv(f.id)}: ${H.NAME[f.color]}에 ${f.value}${f.exploded ? ` → <b class="boom">폭발! 큐브 ${f.taken}개 가져가 벌점 +${f.taken}</b>` : ` (합 ${f.total})`}`;
+    };
+    m.feedHtml = v.feed.map((f) => `<p>${feedLine(f)}</p>`).join('');
     if (v.phase === 'submit') {
-      const mineDone = v.submitted && v.submitted[v.me];
-      const pills = `<div class="seg" style="gap:6px">${v.order.map((id) => `<span class="pill ${v.submitted[id] ? 'ok' : ''}">${nm(id)} ${v.submitted[id] ? '✓' : '…'}</span>`).join('')}</div>`;
-      if (v.spectator || mineDone) {
-        $app.innerHTML = `${head}
-          <div class="timer ${sec <= 10 ? 'low' : ''}" id="timer">${sec}</div>
-          ${peds}${score}${feed}
-          <div class="card-box center"><p class="sub">${v.spectator ? '다들 낼 카드를 고르는 중…' : '제출했어요. 다른 사람을 기다리는 중…'}</p>${pills}</div>${flash}`;
-        return;
-      }
-      const h = v.hand, sel = hvo.sel;
-      const cards = [0, 1, 2, 3, 4, 5, 6].map((c) => `<button class="hcard ${sel.card === c ? 'sel' : ''}" data-act="hvoCard" data-v="${c}" ${h.cards.includes(c) ? '' : 'disabled'}>${c}</button>`).join('');
-      const chips = ['red', 'green', 'blue', 'rainbow'].map((k) => `<button class="hchip ${k} ${sel.chip === k ? 'sel' : ''}" data-act="hvoChip" data-v="${k}" ${h.chips[k] > 0 ? '' : 'disabled'}>${cname(k)} <small>×${h.chips[k]}</small></button>`).join('');
-      let hint = '카드와 칩을 하나씩 고르세요';
-      if (sel.card !== null && sel.chip) {
-        if (sel.chip === 'rainbow') hint = `레인보우 + 카드 ${sel.card}: 올릴 받침대는 차례에 직접 고릅니다`;
-        else { const s = sumOf(sel.chip) + sel.card; hint = `${cname(sel.chip)} ${sumOf(sel.chip)} → ${s} ${s >= H.LIMIT ? '(다른 큐브가 없다면 폭발!)' : ''}`; }
-      }
-      $app.innerHTML = `${head}
-        <div class="timer ${sec <= 10 ? 'low' : ''}" id="timer">${sec}</div>
-        ${peds}${score}${feed}
-        <div class="card-box"><h3>카드 (숫자만큼 큐브)</h3><div class="hcards">${cards}</div>
-          <h3>칩 (올릴 받침대)</h3><div class="hchips">${chips}</div>
-          <p class="muted center">${hint}</p></div>
-        <button class="btn" data-act="hvoSubmit" ${sel.card !== null && sel.chip ? '' : 'disabled'}>제출</button>
-        ${pills}${flash}`;
-      return;
+      m.total = 40000;
+      m.hand = v.hand;
+      m.sel = hvo.sel;
+      m.done = !!(v.submitted && v.submitted[v.me]);
+      v.order.forEach((id) => {
+        m.seat[id] = id === v.me ? { card: hvo.sel.card, chip: hvo.sel.chip, status: '' } : { card: null, chip: null, status: v.submitted[id] ? '제출 완료' : '고르는 중' };
+      });
+    } else {
+      m.total = 20000;
+      const pl = v.place, cur = pl.cur;
+      m.cur = cur;
+      pl.rows.forEach((r) => {
+        m.seat[r.id] = { card: r.card, chip: r.color || (r.chip === 'rainbow' ? 'rainbow' : r.chip), turn: r.status === 'turn', status: { done: '완료', turn: '차례', pass: '패스', wait: '대기' }[r.status] };
+      });
     }
-
-    // 올리는 단계 / 라운드 사이
-    const pl = v.place, cur = pl && pl.cur;
-    const rows = pl.rows.map((r) => {
-      const color = r.color || (r.chip === 'rainbow' ? 'rainbow' : r.chip);
-      const st = { done: '완료', turn: '차례', pass: '패스', wait: '대기' }[r.status];
-      return `<div class="row ${r.id === v.me ? 'me' : ''} ${r.status === 'turn' ? 'turn' : ''} ${r.status === 'done' ? 'out' : ''}">
-        <span class="nm">${nm(r.id)}</span><span class="dot ${color}"></span><span class="rk">${r.card}</span><span class="meta">${st}</span></div>`;
-    }).join('');
-    let action = '';
-    if (cur && cur.id === v.me) {
-      const btns = cur.chip === 'rainbow'
-        ? H.COLORS.map((c) => `<button class="hchip ${c}" data-act="hvoPlace" data-v="${c}">${cname(c)}에 올리기 <small>${sumOf(c)}→${sumOf(c) + cur.card}</small></button>`).join('')
-        : `<button class="hchip ${cur.chip}" data-act="hvoPlace" data-v="${cur.chip}">${cname(cur.chip)}에 올리기 <small>${sumOf(cur.chip)}→${sumOf(cur.chip) + cur.card}</small></button>`;
-      action = `<div class="card-box"><h3>내 차례 · 큐브 ${cur.card}</h3><div class="hchips">${btns}</div>
-        ${cur.canPass ? '<button class="btn secondary" data-act="hvoPass">패스 (뒤로 미루기, 라운드당 1회)</button>' : '<p class="muted center">패스는 이미 썼거나 불가합니다</p>'}</div>`;
-    } else if (cur) action = `<p class="sub">${nm(cur.id)} 차례…</p>`;
-    else action = '<p class="sub">라운드 종료</p>';
-    $app.innerHTML = `${head}
-      <div class="timer ${sec <= 5 ? 'low' : ''}" id="timer">${cur ? sec : '·'}</div>
-      ${peds}
-      <div class="card-box"><h3>공개 · 올리는 순서</h3><div class="list">${rows}</div></div>
-      ${action}${feed}${score}${flash}`;
+    $app.innerHTML = h13Html(m);
   }
 
   /* ---------- 온라인 기억포커 ---------- */
@@ -1275,7 +1236,16 @@
     }, 5000);
   }
 
+  // 모든 게임 공통: 시작 전 "GAME START 3·2·1" 을 모두에게 보여 준 뒤 시작한다
   function hostBegin() {
+    const g = net.game;
+    if (!g || g.over) return;
+    broadcast({ t: 'cd' });
+    hxCountdown();
+    g.introTimer = setTimeout(() => { if (net.game === g) hostBeginNow(); }, HX_COUNT_MS);
+  }
+
+  function hostBeginNow() {
     const g = net.game;
     if (!g || g.over) return;
     net.phase = 'playing';
@@ -1715,7 +1685,14 @@
     `);
   }
 
+  let playCdT = null;
+  const withCd = (fn) => () => { hxCountdown(); clearTimeout(playCdT); playCdT = setTimeout(fn, HX_COUNT_MS); };
   function playGame() {
+    hxCountdown();
+    clearTimeout(playCdT);
+    playCdT = setTimeout(playGameNow, HX_COUNT_MS);
+  }
+  function playGameNow() {
     if (S.currentGame === 'memorypoker') runPoker();
     else if (S.currentGame === 'codebreak') runCode();
     else if (S.currentGame === 'heavy13') runHeavy();
@@ -2168,6 +2145,102 @@
     ticker = setInterval(tick, 250);
   }
 
+  /* ---------- 무거운 13 공용 화면 (혼자 하기·온라인이 같이 씀) ---------- */
+  // m: { pre:'hv'|'hvo', roundText, spectator, peds, order, nm(id), lead, penalty, me, seat:{id:{card,chip,hidden,status,turn}},
+  //      phase:'submit'|'place', total(ms), left(ms), hand, sel, done, cur, feedHtml, extra }
+  const h13Anim = {};
+  const HX_COUNT_MS = 3300;
+  // 게임 시작 전 "GAME START 3·2·1" 연출 (화면 전체를 덮어서 그동안은 조작 불가)
+  function hxCountdown() {
+    const old = document.getElementById('hxcount');
+    if (old) old.remove();
+    const el = document.createElement('div');
+    el.id = 'hxcount';
+    el.innerHTML = '<div class="hxc-box"><small>GAME START</small><b></b></div>';
+    document.body.appendChild(el);
+    const b = el.querySelector('b');
+    const t0 = Date.now();
+    const iv = setInterval(() => {
+      const n = 3 - Math.floor((Date.now() - t0) / 1000);
+      if (n <= 0 || !el.isConnected) { clearInterval(iv); el.remove(); return; }
+      if (b.textContent !== String(n)) { b.textContent = n; b.style.animation = 'none'; void b.offsetWidth; b.style.animation = ''; }
+    }, 60);
+    b.textContent = '3';
+    setTimeout(() => { clearInterval(iv); el.remove(); }, HX_COUNT_MS);
+  }
+  const HX_INIT ={ red: 2, green: 2, blue: 2, rainbow: 1 };
+  function h13Html(m) {
+    const H = Heavy13, act = (n) => m.pre + n;
+    const cname = (c) => H.NAME[c];
+    const sumOf = (c) => m.peds[c].reduce((a, b) => a + b, 0);
+    const sec = Math.ceil(m.left / 1000);
+    // 새로 올라온 큐브는 위에서 떨어진다 (다시 그려져도 남은 시간만큼 이어서 재생)
+    const an = (h13Anim[m.pre] = h13Anim[m.pre] || { cnt: {}, t: {} }), nowT = Date.now();
+    H.COLORS.forEach((c) => {
+      const n = m.peds[c].length, prev = an.cnt[c];
+      if (prev !== undefined && n > prev) for (let i = prev; i < n; i++) an.t[c + i] = nowT;
+      if (prev !== undefined && n < prev) for (let i = n; i < prev; i++) delete an.t[c + i];
+      an.cnt[c] = n;
+    });
+    const cubeHtml = (c, v, i) => {
+      const el = nowT - (an.t[c + i] || 0);
+      return an.t[c + i] && el < 800 ? `<div class="hx-cube hx-drop" style="animation-delay:-${el}ms">${v}</div>` : `<div class="hx-cube">${v}</div>`;
+    };
+    const pedHtml = (c) => `<div class="hx-ped"><div class="hx-top">${m.peds[c].map((v, i) => cubeHtml(c, v, i)).join('')}</div><div class="hx-box ${c}"></div><div class="hx-sum">${sumOf(c)}<small>/13</small></div></div>`;
+    const peds = `<div class="hx-peds">${H.COLORS.map(pedHtml).join('')}</div>`;
+    const seat = (id) => {
+      const s = m.seat[id] || {};
+      const card = s.card !== null && s.card !== undefined ? `<div class="hx-pcard">${s.card}</div>` : '<div class="hx-pcard back"></div>';
+      const dot = s.chip ? `<div class="hx-dot ${s.chip}"></div>` : '<div class="hx-dot q"></div>';
+      const cls = `${id === m.me ? 'me' : ''} ${s.turn ? 'turn' : ''}`;
+      return `<div class="hx-seat ${cls}"><div class="hx-picks">${card}${dot}</div><div class="hx-avatar"></div>${id === m.lead ? '<span class="hx-lead">선</span>' : ''}<div class="hx-nm">${m.nm(id)}</div><span class="hx-coin">${m.penalty[id]}</span>${s.status ? `<br><span class="hx-status ${s.turn ? 'on' : ''}">${s.status}</span>` : ''}</div>`;
+    };
+    const seats = `<div class="hx-seats">${m.order.map(seat).join('')}</div>`;
+    const badge = `<div class="hx-badge"><small>${m.roundText}</small><b>무거운 13</b></div>`;
+    const bar = (total) => `<div class="hx-bar"><i id="hxbar" data-total="${total}" style="width:${Math.min(100, Math.round((m.left / total) * 100))}%"></i></div>`;
+    const timer = (low) => `<span class="hx-time ${low ? 'low' : ''}" id="timer">${sec}</span>`;
+    const feed = ''; // 진행 기록은 보여주지 않는다
+
+    if (m.phase === 'submit') {
+      let panel;
+      if (m.spectator || m.done) {
+        panel = `<div class="hx-panel"><div class="hx-say">${m.spectator ? '다들 낼 카드를 고르는 중…' : '제출했어요. 다른 사람을 기다리는 중…'} ${timer(sec <= 10)}초</div>${bar(m.total)}</div>`;
+      } else {
+        const h = m.hand, sel = m.sel;
+        const cards = [0, 1, 2, 3, 4, 5, 6].map((c) => `<button class="hx-card ${sel.card === c ? 'sel' : ''}" data-act="${act('Card')}" data-v="${c}" ${h.cards.includes(c) ? '' : 'disabled'}>${c}</button>`).join('');
+        const chips = ['red', 'green', 'blue', 'rainbow'].map((k) => [...Array(HX_INIT[k])].map((_, i) => {
+          const avail = i < h.chips[k];
+          return `<button class="hx-chip ${k} ${avail && i === 0 && sel.chip === k ? 'sel' : ''}" title="${cname(k)}" data-act="${act('Chip')}" data-v="${k}" ${avail ? '' : 'disabled'}></button>`;
+        }).join('')).join('');
+        panel = `<div class="hx-panel"><div class="hx-say">바위 카드와 색깔 칩을 제출해주세요. ${timer(sec <= 10)}초</div>${bar(m.total)}
+          <div class="hx-cards">${cards}</div><div class="hx-chips">${chips}</div>
+          <button class="hx-go" data-act="${act('Submit')}" ${sel.card !== null && sel.chip ? '' : 'disabled'}>제출</button></div>`;
+      }
+      return `<div class="hx-stage">${badge}${peds}${seats}${panel}${feed}${m.extra || ''}</div>`;
+    }
+
+    // 올리는 단계 / 라운드 사이
+    const cur = m.cur;
+    let who;
+    if (cur) {
+      const s = m.seat[cur.id] || {};
+      const dotCls = cur.chip === 'rainbow' ? 'rainbow' : cur.chip;
+      who = `<div class="hx-curwho"><div class="hx-avatar"></div><span class="hx-status on">${cur.id === m.me ? '내 차례' : '차례'}</span><div class="hx-nm">${m.nm(cur.id)} · 벌점 <span class="hx-coin">${m.penalty[cur.id]}</span></div></div>
+        <div class="hx-bigcard">${cur.card}</div><div class="hx-bigdot ${dotCls}"></div>`;
+    } else who = '<div class="hx-curwho"><p class="hx-say">라운드 종료</p></div>';
+    let btns = '';
+    if (cur && cur.id === m.me) {
+      const list = cur.chip === 'rainbow' ? H.COLORS : [cur.chip];
+      btns = `<div class="hx-btns">${list.map((c) => `<button class="b-${c}" data-act="${act('Place')}" data-v="${c}">${cname(c)}에 올리기</button>`).join('')}${cur.canPass ? `<button class="b-pass" data-act="${act('Pass')}">패스</button>` : ''}</div>`;
+    }
+    const tline = cur ? `<div class="hx-say center">${timer(sec <= 5)}초</div>${bar(m.total)}` : '';
+    return `<div class="hx-stage">${badge}<div class="hx-center">${who}${peds}</div>${tline}${btns}${seats}${feed}${m.extra || ''}</div>`;
+  }
+  function h13Bar(leftMs) {
+    const b = document.getElementById('hxbar');
+    if (b) b.style.width = Math.max(0, Math.min(100, (leftMs / +b.dataset.total) * 100)) + '%';
+  }
+
   /* ---------- 무거운 13 ---------- */
   function runHeavy() {
     const H = Heavy13;
@@ -2190,74 +2263,42 @@
     const secLeft = () => Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
     const push = (t) => { feed.push(t); if (feed.length > 6) feed.shift(); };
 
-    function pedsHtml() {
-      return `<div class="peds">${H.COLORS.map((col) => {
-        const sum = H.sumOf(G, col);
-        return `<div class="ped ${col}"><b>${cname(col)}</b><span class="sum ${sum >= 10 ? 'hot' : ''}">${sum}<small>/13</small></span>
-          <div class="cubes">${G.pedestals[col].map((v) => `<i>${v}</i>`).join('') || '<em>비어 있음</em>'}</div></div>`;
-      }).join('')}</div>`;
-    }
-    function scoreHtml() {
-      return `<div class="seg" style="gap:6px">${G.order
-        .map((id) => `<span class="pill ${id === G.lead ? 'ok' : ''}">${id === G.lead ? '선 ' : ''}${nm(id)} ${G.penalty[id]}점</span>`)
-        .join('')}</div>`;
-    }
-    const feedHtml = () => (feed.length ? `<div class="card-box feed">${feed.map((f) => `<p>${f}</p>`).join('')}</div>` : '');
-    const head = () =>
-      `<div class="topbar"><span class="pill">${S.round + 1} / ${S.totalRounds}판</span><span class="pill">무거운 13 · ${Math.min(G.round + 1, H.ROUNDS)}/${H.ROUNDS}R (세트 ${Math.floor(Math.min(G.round, H.ROUNDS - 1) / H.SET) + 1}/2)</span>${meAlive ? '' : '<span class="pill warn">관전 중</span>'}</div>`;
+    const nmKey = nm;
     const skipBtn = () => (!meAlive && !fast ? '<button class="btn secondary" data-act="hvFast">끝까지 건너뛰기</button>' : '');
 
+    function modelBase(phase_) {
+      const penalty = {};
+      G.order.forEach((id) => { penalty[id] = G.penalty[id]; });
+      return {
+        pre: 'hv', roundText: `${S.round + 1} / ${S.totalRounds}판 · ${Math.min(G.round + 1, H.ROUNDS)}/${H.ROUNDS}R (세트 ${Math.floor(Math.min(G.round, H.ROUNDS - 1) / H.SET) + 1}/2)${meAlive ? '' : ' · 관전 중'}`,
+        spectator: !meAlive, peds: G.pedestals, order: G.order, nm, lead: G.lead, penalty, me: 'p0', phase: phase_,
+        left: Math.max(0, deadline - Date.now()), feedHtml: feed.map((f) => `<p>${f}</p>`).join(''), extra: skipBtn(),
+      };
+    }
+
     function renderSubmit() {
-      const h = G.hands.p0;
-      const cards = [0, 1, 2, 3, 4, 5, 6]
-        .map((c) => `<button class="hcard ${sel.card === c ? 'sel' : ''}" data-act="hvCard" data-v="${c}" ${h.cards.includes(c) ? '' : 'disabled'}>${c}</button>`)
-        .join('');
-      const chips = ['red', 'green', 'blue', 'rainbow']
-        .map((k) => `<button class="hchip ${k} ${sel.chip === k ? 'sel' : ''}" data-act="hvChip" data-v="${k}" ${h.chips[k] > 0 ? '' : 'disabled'}>${cname(k)} <small>×${h.chips[k]}</small></button>`)
-        .join('');
-      let hint = '카드와 칩을 하나씩 고르세요';
-      if (sel.card !== null && sel.chip) {
-        if (sel.chip === 'rainbow') hint = `레인보우 + 카드 ${sel.card}: 올릴 받침대는 차례에 직접 고릅니다`;
-        else {
-          const s = H.sumOf(G, sel.chip) + sel.card;
-          hint = `${cname(sel.chip)} ${H.sumOf(G, sel.chip)} → ${s} ${s >= H.LIMIT ? '(다른 큐브가 없다면 폭발!)' : ''}`;
-        }
-      }
-      $app.innerHTML = `${head()}
-        <div class="timer ${secLeft() <= 10 ? 'low' : ''}" id="timer">${secLeft()}</div>
-        ${pedsHtml()}${scoreHtml()}${feedHtml()}
-        <div class="card-box"><h3>카드 (숫자만큼 큐브)</h3><div class="hcards">${cards}</div>
-          <h3>칩 (올릴 받침대)</h3><div class="hchips">${chips}</div>
-          <p class="muted center">${hint}</p></div>
-        <button class="btn" data-act="hvSubmit" ${sel.card !== null && sel.chip ? '' : 'disabled'}>제출</button>`;
+      const m = modelBase('submit');
+      m.total = 45000;
+      m.hand = G.hands.p0;
+      m.sel = sel;
+      m.done = !!subs.p0;
+      m.seat = {};
+      G.order.forEach((id) => {
+        m.seat[id] = id === 'p0' ? { card: sel.card, chip: sel.chip, status: '' } : { card: null, chip: null, status: subs[id] ? '제출 완료' : '고르는 중' };
+      });
+      $app.innerHTML = h13Html(m);
     }
 
     function renderPlace(cur) {
-      const rows = P.order
-        .map((id) => {
-          const s = P.subs[id];
-          const color = P.placedColor[id] || (s.chip === 'rainbow' ? 'rainbow' : s.chip);
-          const st = P.done[id] ? '완료' : cur && cur.id === id ? '차례' : P.passed[id] ? '패스' : '대기';
-          return `<div class="row ${id === 'p0' ? 'me' : ''} ${cur && cur.id === id ? 'turn' : ''} ${P.done[id] ? 'out' : ''}">
-            <span class="nm">${nm(id)}</span><span class="dot ${color}"></span><span class="rk">${s.card}</span><span class="meta">${st}</span></div>`;
-        })
-        .join('');
-      let action = '';
-      if (cur && cur.id === 'p0') {
-        const s = cur;
-        const btns =
-          s.chip === 'rainbow'
-            ? H.COLORS.map((c) => `<button class="hchip ${c}" data-act="hvPlace" data-v="${c}">${cname(c)}에 올리기 <small>${H.sumOf(G, c)}→${H.sumOf(G, c) + s.card}</small></button>`).join('')
-            : `<button class="hchip ${s.chip}" data-act="hvPlace" data-v="${s.chip}">${cname(s.chip)}에 올리기 <small>${H.sumOf(G, s.chip)}→${H.sumOf(G, s.chip) + s.card}</small></button>`;
-        action = `<div class="card-box"><h3>내 차례 · 큐브 ${s.card}</h3><div class="hchips">${btns}</div>
-          ${s.canPass ? '<button class="btn secondary" data-act="hvPass">패스 (뒤로 미루기, 라운드당 1회)</button>' : '<p class="muted center">패스는 이미 썼거나 불가합니다</p>'}</div>`;
-      } else if (cur) action = `<p class="sub">${nm(cur.id)} 차례…</p>`;
-      else action = '<p class="sub">라운드 종료</p>';
-      $app.innerHTML = `${head()}
-        <div class="timer ${secLeft() <= 5 ? 'low' : ''}" id="timer">${cur && cur.id === 'p0' ? secLeft() : '·'}</div>
-        ${pedsHtml()}
-        <div class="card-box"><h3>공개 · 올리는 순서</h3><div class="list">${rows}</div></div>
-        ${action}${feedHtml()}${scoreHtml()}${skipBtn()}`;
+      const m = modelBase('place');
+      m.total = 20000;
+      m.cur = cur ? { id: cur.id, card: cur.card, chip: cur.chip, canPass: cur.canPass } : null;
+      m.seat = {};
+      P.order.forEach((id) => {
+        const s = P.subs[id];
+        m.seat[id] = { card: s.card, chip: P.placedColor[id] || (s.chip === 'rainbow' ? 'rainbow' : s.chip), turn: !!(cur && cur.id === id), status: P.done[id] ? '완료' : cur && cur.id === id ? '차례' : P.passed[id] ? '패스' : '대기' };
+      });
+      $app.innerHTML = h13Html(m);
     }
 
     function startRound() {
@@ -2307,7 +2348,7 @@
         stepTimer = setTimeout(() => {
           apply(cur.id, H.aiAct(G, P, cur.id));
           step();
-        }, fast ? 0 : 800);
+        }, fast ? 0 : 2200);
       } else {
         deadline = Date.now() + 20000;
         renderPlace(cur);
@@ -2317,7 +2358,7 @@
       H.endRound(G, P);
       if (H.finished(G)) return finish();
       if (!fast) renderPlace(null);
-      stepTimer = setTimeout(startRound, fast ? 0 : 1500);
+      stepTimer = setTimeout(startRound, fast ? 0 : 4500);
     }
     function finish() {
       stopTicker();
@@ -2332,6 +2373,7 @@
       if (t && (phase === 'submit' || (cur && cur.id === 'p0'))) {
         t.textContent = secLeft();
         t.classList.toggle('low', secLeft() <= 10);
+        h13Bar(deadline - Date.now());
       }
       if (Date.now() < deadline) return;
       if (phase === 'submit' && meAlive && !subs.p0) submitMine(true);
@@ -3484,7 +3526,7 @@
     hsSoloMode: (el) => { hsCfg.mode = el.dataset.v; hsSoloScreen(); },
     hsSoloN: (el) => { hsCfg.n = +el.dataset.v; hsSoloScreen(); },
     hsSoloLv: (el) => { hsCfg.ai[+el.dataset.id].level = el.dataset.v; hsSoloScreen(); },
-    hsSoloGo: hsSoloStart,
+    hsSoloGo: withCd(hsSoloStart),
     netLeave: () => {
       netReset();
       home();
@@ -3527,8 +3569,8 @@
     clLevel: (el) => { clCfg.level = el.dataset.v; clStart(); },
     clMap: (el) => { clCfg.map = el.dataset.v; clStart(); },
     clMode: (el) => { clCfg.mode = el.dataset.v; clStart(); },
-    clBegin: () => runColorLink({ practice: true, level: clCfg.level, map: clCfg.map, mode: clCfg.mode, oppId: 'p1' }),
-    gdBegin: () => runGradation({ practice: true, level: gradCfg.level, mode: gradCfg.mode, oppId: 'p1' }),
+    clBegin: withCd(() => runColorLink({ practice: true, level: clCfg.level, map: clCfg.map, mode: clCfg.mode, oppId: 'p1' })),
+    gdBegin: withCd(() => runGradation({ practice: true, level: gradCfg.level, mode: gradCfg.mode, oppId: 'p1' })),
     practiceStart: (el) => practiceStart(el.dataset.v),
     setN: (el) => {
       setup.n = +el.dataset.v;

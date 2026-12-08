@@ -5,7 +5,7 @@
   'use strict';
   const H = root.Heavy13 || (typeof require !== 'undefined' ? require('./heavy13.js') : null);
 
-  const TIMING = { SUBMIT_MS: 40000, PLACE_MS: 20000, AI_MS: 800, BETWEEN_MS: 1500, END_MS: 3500 };
+  const TIMING = { SUBMIT_MS: 40000, PLACE_MS: 20000, AI_MS: 2200, BETWEEN_MS: 4500, END_MS: 6000 };
 
   function create(players, now, rng, opts) {
     rng = rng || Math.random;
