@@ -104,7 +104,10 @@
   /* ---------- 온라인 방 (PeerJS: 방장 브라우저가 서버 역할) ---------- */
   const NET_PREFIX = 'dvp26-';
   const MAX_ROOM = 8;
-  const ONLINE_GAMES = ['memorypoker', 'gradation', 'colorlink']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
+  const ONLINE_GAMES = ['memorypoker', 'gradation', 'colorlink', 'hitstay']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
+  const HS_ROUND_CAP = 8; // 토너먼트 한 판에서 HIT, STAY를 최대 몇 핸드까지 하는지
+  const HS_MAX_PLAYERS = 6;
+  const onlineName = (id) => (id === 'hitstay' ? 'HIT, STAY' : Core.GAMES[id].name);
   const DUEL_GAMES = ['gradation', 'colorlink']; // 남은 인원이 2명일 때만 하는 1:1 게임
   // 방장이 정하는 방 설정: 최대 인원, 판 수, 게임 정하기(랜덤 / 판마다 직접 선택)
   const roomCfg = { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament', hsMax: 5, hsMode: 'quick' };
@@ -125,6 +128,7 @@
     if (net.game && net.game.botTimers) net.game.botTimers.forEach(clearTimeout);
     if (net.game && net.game.introTimer) clearTimeout(net.game.introTimer);
     if (net.game && net.game.duelTimer) clearInterval(net.game.duelTimer);
+    if (net.game && net.game.hsr) { net.game.hsr.driver.stop(); net.game.hsr = null; }
     gdo = null;
     if (net.hs && net.hs.driver) net.hs.driver.stop();
     hsMounted = false;
@@ -155,7 +159,7 @@
         .map((g) => ONLINE_GAMES.includes(g.id)
           ? `<button class="${g.id === gid ? 'on' : ''}" data-act="roomGame" data-i="${i}" data-v="${g.id}">${g.name}</button>`
           : `<button class="soon" disabled>${g.name}<small>준비 중</small></button>`)
-        .join('')}</div></div>`)
+        .join('')}<button class="${gid === 'hitstay' ? 'on' : ''}" data-act="roomGame" data-i="${i}" data-v="hitstay">HIT, STAY</button></div></div>`)
       .join('');
     const seg = (from, to, cur, act) => {
       let h = '';
@@ -171,23 +175,18 @@
       <h2>방 만들기</h2>
       <div class="card-box">
         ${nameField()}
-        <label class="field">게임 방식</label>
+        <label class="field">게임 정하기</label>
         <div class="seg">
-          <button class="${hsKind ? '' : 'on'}" data-act="roomKind" data-v="tournament">토너먼트 (기억포커)</button>
-          <button class="${hsKind ? 'on' : ''}" data-act="roomKind" data-v="hitstay">HIT, STAY</button>
+          <button class="${roomCfg.mode === 'random' ? 'on' : ''}" data-act="roomMode" data-v="random">랜덤</button>
+          <button class="${roomCfg.mode === 'pick' ? 'on' : ''}" data-act="roomMode" data-v="pick">판마다 직접 선택</button>
         </div>
         ${hsKind ? hsBody : `<label class="field">최대 인원 (방장 포함)</label>
         ${seg(2, MAX_ROOM, roomCfg.max, 'roomMax')}
         <label class="field">판 수 (1~${roomCfg.max - 1})</label>
         ${seg(1, roomCfg.max - 1, roomCfg.rounds, 'roomRounds')}
         <p class="muted">판별 탈락 인원: ${Core.plan(roomCfg.max, roomCfg.rounds).join(' → ')}명 (마지막에 1명 생존)<br>모인 인원이 적으면 판 수가 자동으로 줄어요.</p>
-        <label class="field">게임 정하기</label>
-        <div class="seg">
-          <button class="${roomCfg.mode === 'random' ? 'on' : ''}" data-act="roomMode" data-v="random">랜덤</button>
-          <button class="${roomCfg.mode === 'pick' ? 'on' : ''}" data-act="roomMode" data-v="pick">판마다 직접 선택</button>
-        </div>
         ${roomCfg.mode === 'pick' ? `<div class="pick-list">${pickRows}</div>` : '<p class="muted">판마다 게임이 무작위로 정해져요.</p>'}
-        <p class="muted">지금 같이 할 수 있는 게임: ${ONLINE_GAMES.map((id) => Core.GAMES[id].name).join(', ')} (나머지는 준비 중)<br>그라데이션·컬러 링크는 1:1 게임이라 남은 인원이 2명인 판에서만 열려요. 다른 판에 고르면 기억포커로 진행돼요.</p>`}
+        <p class="muted">지금 같이 할 수 있는 게임: ${ONLINE_GAMES.map(onlineName).join(', ')} (나머지는 준비 중)<br>그라데이션·컬러 링크는 1:1 게임이라 남은 인원이 2명인 판에서만, HIT, STAY는 ${HS_MAX_PLAYERS}명 이하인 판에서만 열려요. 조건이 안 맞으면 기억포커로 진행돼요.</p>`}
         ${err ? `<p class="notice">${esc(err)}</p>` : ''}
         <button class="btn" data-act="createRoomGo">방 만들기</button>
       </div>
@@ -331,7 +330,7 @@
         <div class="list">${rows}</div>
         ${host ? `<button class="btn secondary" data-act="addAI" ${net.players.length >= net.settings.max ? 'disabled' : ''}>AI 추가</button>` : ''}
         ${hs ? `<p class="muted">최대 ${net.settings.max}명 · HIT, STAY · ${HS.MODES[net.settings.hsMode].name}</p>` : ''}
-        <p class="muted" ${hs ? 'hidden' : ''}>최대 ${net.settings.max}명 · ${net.settings.rounds}판 · 게임 ${net.settings.mode === 'pick' ? net.settings.games.map((id, i) => `${i + 1}판 ${Core.GAMES[id].name}`).join(' / ') : '랜덤'}${net.players.length >= 2 && Math.min(net.settings.rounds, net.players.length - 1) < net.settings.rounds ? ` (지금 인원이면 ${Math.min(net.settings.rounds, net.players.length - 1)}판)` : ''}</p>
+        <p class="muted" ${hs ? 'hidden' : ''}>최대 ${net.settings.max}명 · ${net.settings.rounds}판 · 게임 ${net.settings.mode === 'pick' ? net.settings.games.map((id, i) => `${i + 1}판 ${onlineName(id)}`).join(' / ') : '랜덤'}${net.players.length >= 2 && Math.min(net.settings.rounds, net.players.length - 1) < net.settings.rounds ? ` (지금 인원이면 ${Math.min(net.settings.rounds, net.players.length - 1)}판)` : ''}</p>
       </div>
       <div class="card-box">
         <h3>채팅</h3>
@@ -452,7 +451,8 @@
   function guestOnMsg(m) {
     if (m.t === 'chatlog') net.chat = Array.isArray(m.log) ? m.log : [];
     else if (m.t === 'chat') showChat(m.m);
-    else if (m.t === 'hsv') { net.phase = 'hs'; net.hsOver = m.v.phase === 'over'; hsEnsure(m.v); }
+    else if (m.t === 'hsv') { if (net.settings.kind === 'hitstay') net.phase = 'hs'; net.hsOver = m.v.phase === 'over'; hsEnsure(m.v); }
+    else if (m.t === 'hsspec') hsSpecRender(m.v);
     else if (m.t === 'hserr') hsFlash(m.err);
     else if (m.t === 'gdv') { net.phase = 'playing'; bgm('game'); gdoOnView(m.v); }
     else if (m.t === 'gderr') gdoFlash(m.err);
@@ -491,10 +491,10 @@
       view,
       el: $app,
       send: host ? (a) => hsHostAct('h', a) : (a) => send(net.hostConn, { t: 'hsact', a }),
-      onExit: host ? hsBackLobby : () => {
+      onExit: net.settings.kind === 'tournament' ? () => { netReset(); home(); } : host ? hsBackLobby : () => {
         if (net.hsOver) { net.phase = 'lobby'; lobbyScreen(); } else { netReset(); home(); }
       },
-      onReplay: host ? hsHostStart : null,
+      onReplay: host && net.settings.kind !== 'tournament' ? hsHostStart : null,
       replayHint: '방장이 다시 시작하기를 기다리는 중…',
     });
   }
@@ -507,15 +507,17 @@
   }
 
   function hsHostAct(id, action) {
-    const h = net.hs;
-    if (net.role !== 'host' || net.phase !== 'hs' || !h) return;
+    const rd = net.game && net.game.hsr && !net.game.finished ? net.game.hsr : null; // 토너먼트 한 판
+    const h = rd || net.hs;
+    if (net.role !== 'host' || (!rd && net.phase !== 'hs') || !h) return;
+    if (rd && rd.ending) return;
     const r = HS.act(h.G, id, action);
     if (!r.ok) {
       if (id === 'h') hsFlash(r.err);
       else if (net.conns[id]) send(net.conns[id], { t: 'hserr', err: r.err });
       return;
     }
-    hsPush();
+    if (rd) hsRoundPush(); else hsPush();
   }
 
   function hsHostStart() {
@@ -970,6 +972,62 @@
       <div class="card-box hist"><h3>라운드 기록</h3>${hist}</div>`;
   }
 
+  /* ---------- 토너먼트의 한 판: HIT, STAY ---------- */
+  // 칩 게임을 하다가, 이번 판 탈락 인원만큼 칩이 0이 되면(또는 ${HS_ROUND_CAP}핸드가 지나면) 칩 순으로 순위를 매긴다.
+  function hsRoundBegin(g) {
+    g.finished = false;
+    g.subs = {};
+    g.hard = Infinity;
+    const pl = g.alive.map((id) => g.players.find((p) => p.id === id));
+    const G = HS.create({ mode: 'quick', players: pl.map((p) => ({ id: p.id, name: p.name, ai: !!p.ai, level: p.level || 'mid' })) });
+    HS.startRound(G);
+    g.hsr = { G, drop: Core.dropCount(g.alive.length, g.total - g.round + 1), ending: false };
+    g.hsr.driver = HS.drive(G, hsRoundPush);
+    hsMounted = false;
+    hsRoundPush();
+  }
+
+  function hsRoundPush() {
+    const g = net.game;
+    if (!g || !g.hsr || g.finished) return;
+    const G = g.hsr.G;
+    const inRound = (id) => G.players.some((p) => p.id === id);
+    Object.entries(net.conns).forEach(([id, c]) => send(c, inRound(id) ? { t: 'hsv', v: HS.view(G, id) } : { t: 'hsspec', v: HS.view(G, '') }));
+    if (inRound('h')) hsEnsure(HS.view(G, 'h')); else hsSpecRender(HS.view(G, ''));
+    if (g.hsr.ending || (G.phase !== 'roundEnd' && G.phase !== 'over')) return;
+    const zero = G.players.filter((p) => p.chips <= 0).length;
+    const left = G.players.filter((p) => p.chips > 0).length;
+    if (G.phase === 'over' || zero >= g.hsr.drop || left <= 1 || G.round >= HS_ROUND_CAP) {
+      g.hsr.ending = true;
+      g.hsr.driver.stop(); // 다음 핸드로 넘어가지 않게 멈추고, 결과 화면을 보여 준 뒤 판을 마친다
+      setTimeout(() => { if (net.game === g && g.hsr) hsRoundConclude(g); }, G.phase === 'over' ? 0 : Math.max(0, (G.endAt || 0) - Date.now()));
+    }
+  }
+
+  function hsRoundConclude(g) {
+    const G = g.hsr.G;
+    const val = (p) => (p.chips > 0 ? 1e6 + p.chips : p.alive ? 5e5 : p.elimRound || 0);
+    const order = G.players.slice().sort((a, b) => val(b) - val(a));
+    const results = order.map((p, i) => ({ id: p.id, name: p.name, rank: i + 1 }));
+    const chips = {};
+    G.players.forEach((p) => { chips[p.id] = Math.max(0, p.chips); });
+    g.hsr.driver.stop();
+    g.hsr = null;
+    hostConclude(results, { hsr: { hands: G.round, chips } });
+  }
+
+  function hsSpecRender(v) {
+    const name = { init: '준비', reveal: '카드 공개', bet1: '1차 베팅', hitstay: 'HIT / STAY', bet2: '2차 베팅', showdown: '승부', roundEnd: '결과', over: '종료' }[v.phase] || '';
+    const rows = v.players.map((p) => `<p>${esc(p.name)} · 칩 <b>${Math.max(0, p.chips)}</b></p>`).join('');
+    show(`<div class="topbar"><span class="pill">HIT, STAY</span><span class="pill warn">관전 중</span></div>
+      <div class="card-box center"><div class="big-emoji">👀</div><p class="sub">${v.round}번째 핸드 · ${name}</p></div>
+      <div class="card-box hist"><h3>참가자 칩</h3>${rows}</div>`);
+  }
+
+  function hsResultBody(m) {
+    return `<div class="card-box hist"><h3>HIT, STAY 결과</h3><p class="muted">${m.hsr.hands}핸드 진행 · 칩이 많은 순서로 순위를 정했어요.</p>${m.results.map((r) => `<p>${r.rank}위 ${esc(r.name)} · 칩 ${m.hsr.chips[r.id]}</p>`).join('')}</div>`;
+  }
+
   /* ---------- 온라인 기억포커 ---------- */
   function hostStart() {
     if (net.role !== 'host' || net.phase !== 'lobby' || net.players.length < 2) return;
@@ -1004,10 +1062,11 @@
   function resolveOnlineGame(g) {
     const planned = g.gameList[g.round - 1];
     const duelOk = g.alive.length === 2;
+    const ok = (id) => (duelOk || !DUEL_GAMES.includes(id)) && (id !== 'hitstay' || g.alive.length <= HS_MAX_PLAYERS);
     const prev = g.curGame;
-    if (net.settings.mode === 'pick') return DUEL_GAMES.includes(planned) && !duelOk ? 'memorypoker' : planned;
-    const pool = ONLINE_GAMES.filter((id) => (duelOk || !DUEL_GAMES.includes(id)) && id !== prev);
-    const list = pool.length ? pool : ONLINE_GAMES.filter((id) => duelOk || !DUEL_GAMES.includes(id));
+    if (net.settings.mode === 'pick') return ok(planned) ? planned : 'memorypoker';
+    const pool = ONLINE_GAMES.filter((id) => ok(id) && id !== prev);
+    const list = pool.length ? pool : ONLINE_GAMES.filter(ok);
     return list[Math.floor(Math.random() * list.length)];
   }
 
@@ -1020,6 +1079,7 @@
     if (g.duelTimer) clearInterval(g.duelTimer);
     g.duelTimer = null;
     g.duel = null;
+    if (g.hsr) { g.hsr.driver.stop(); g.hsr = null; }
     g.curGame = resolveOnlineGame(g);
     const final = g.round === g.total;
     const msg = {
@@ -1027,7 +1087,7 @@
       round: g.round,
       total: g.total,
       final,
-      game: Core.GAMES[g.curGame].name,
+      game: onlineName(g.curGame),
       names: g.alive.map((id) => g.players.find((p) => p.id === id).name),
       alive: g.alive.slice(),
       drop: Core.dropCount(g.alive.length, g.total - g.round + 1),
@@ -1044,6 +1104,7 @@
     if (!g || g.over) return;
     net.phase = 'playing';
     if (DUEL_GAMES.includes(g.curGame)) return duelBegin(g);
+    if (g.curGame === 'hitstay') return hsRoundBegin(g);
     g.dealt = Poker.deal();
     g.subs = {};
     g.finished = false;
@@ -1092,7 +1153,7 @@
 
   function hostMaybeFinish() {
     const g = net.game;
-    if (!g || g.finished || g.duel) return; // 1:1 대결은 duelTick이 끊김을 처리
+    if (!g || g.finished || g.duel || g.hsr) return; // 1:1 대결·HIT, STAY는 자체 진행(끊기면 자동 행동)
     const isHere = (id) => id === 'h' || net.conns[id] || (g.players.find((p) => p.id === id) || {}).ai;
     const connected = g.alive.filter(isHere);
     if (connected.every((id) => g.subs[id])) hostFinish();
@@ -1128,7 +1189,7 @@
     g.history.push({ round: g.round, order: results.map((r) => r.id), eliminated: before.filter((id) => !g.alive.includes(id)) });
     const finished = g.round >= g.total || g.alive.length <= 1;
     g.over = finished;
-    const msg = Object.assign({ t: 'result', results, eliminated, alive: g.alive.slice(), round: g.round, total: g.total, finished, prevOut, game: Core.GAMES[g.curGame || 'memorypoker'].name }, extra);
+    const msg = Object.assign({ t: 'result', results, eliminated, alive: g.alive.slice(), round: g.round, total: g.total, finished, prevOut, game: onlineName(g.curGame || 'memorypoker') }, extra);
     broadcast(msg);
     olResult(msg);
   }
@@ -1247,7 +1308,7 @@
       .map((r) => `<div class="row ${r.id === net.myId ? 'me' : ''} ${eliminated.includes(r.id) ? 'out' : ''}">
         <span class="rk">${r.rank}</span>
         <span class="nm">${esc(r.name)}</span>
-        ${m.duel ? `<span class="meta">${m.duel.score[r.id] || 0}점${m.duel.forfeit === r.id ? ' · 기권' : ''}</span>` : r.picks ? `<span class="cards">${r.picks.map((i) => cardHtml(dealt.grid[i], 'sm')).join('')}</span><span class="meta">${r.hand}</span>` : '<span class="meta">미제출</span>'}
+        ${m.hsr ? `<span class="meta">칩 ${m.hsr.chips[r.id]}</span>` : m.duel ? `<span class="meta">${m.duel.score[r.id] || 0}점${m.duel.forfeit === r.id ? ' · 기권' : ''}</span>` : r.picks ? `<span class="cards">${r.picks.map((i) => cardHtml(dealt.grid[i], 'sm')).join('')}</span><span class="meta">${r.hand}</span>` : '<span class="meta">미제출</span>'}
         ${eliminated.includes(r.id) ? '<span class="badge-out">탈락</span>' : ''}
       </div>`)
       .join('');
@@ -1260,7 +1321,7 @@
       <div class="topbar"><span class="pill">${round} / ${total}판 결과</span><span class="pill">${esc(m.game || '기억포커')}</span></div>
       <div class="center">${headline}</div>
       ${amIn && meOut && !finished ? '<div class="notice">탈락했습니다. 남은 판은 관전합니다.</div>' : ''}
-      ${m.duel ? duelResultBody(m) : `<div class="card-box">
+      ${m.hsr ? hsResultBody(m) : m.duel ? duelResultBody(m) : `<div class="card-box">
         <h3>공유 카드</h3>
         <div class="shared">${dealt.shared.map((c) => cardHtml(c)).join('')}</div>
         <h3>정답 격자</h3>
@@ -3104,7 +3165,7 @@
     },
     chatSend,
     roomMax: (el) => { roomCfg.max = +el.dataset.v; createRoomScreen(); },
-    roomMode: (el) => { roomCfg.mode = el.dataset.v; createRoomScreen(); },
+    roomMode: (el) => { roomCfg.mode = el.dataset.v; roomCfg.kind = 'tournament'; createRoomScreen(); },
     roomGame: (el) => { roomCfg.games[+el.dataset.i] = el.dataset.v; createRoomScreen(); },
     roomRounds: (el) => { roomCfg.rounds = +el.dataset.v; createRoomScreen(); },
     netNext: () => net.role === 'host' && net.game && !net.game.over && net.game.finished && hostIntro(),
