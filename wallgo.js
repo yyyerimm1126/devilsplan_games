@@ -258,6 +258,6 @@
     endTurn(W);
   }
 
-  root.Wallgo = { N, DR, DC, edgeKey, create, pieceAt, emptyCells, place, moves, applyMove, wallFaces, applyWall, regionsOf, analyze, endTurn, aiTurn, aiPlace, randomTurn, applyTurn };
+  root.Wallgo = { N, DR, DC, edgeKey, facesWith, create, pieceAt, emptyCells, place, moves, applyMove, wallFaces, applyWall, regionsOf, analyze, endTurn, aiTurn, aiPlace, randomTurn, applyTurn };
   if (typeof module !== 'undefined') module.exports = root.Wallgo;
 })(typeof window !== 'undefined' ? window : globalThis);

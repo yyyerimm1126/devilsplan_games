@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>무거운 13 디자인 시안</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b0c10;color:#e9e9ee;font-family:'Noto Sans KR',system-ui,sans-serif;padding:24px;display:flex;flex-direction:column;gap:28px;align-items:center}
+h2{margin:0 0 8px;font-size:14px;color:#9aa0ad;font-weight:600;align-self:flex-start;max-width:980px;width:100%}
+.stage{position:relative;width:100%;max-width:980px;border-radius:16px;overflow:hidden;border:1px solid #2c2f3a;
+  background:
+   radial-gradient(ellipse at 50% 0%,rgba(255,255,255,.07),transparent 60%),
+   repeating-linear-gradient(90deg,rgba(255,255,255,.025) 0 2px,transparent 2px 120px),
+   linear-gradient(#2a2c31,#1b1c20);}
+.badge{margin:14px auto 0;width:max-content;text-align:center}
+.badge small{display:block;font-size:10px;letter-spacing:2px;color:#b9b9c2;background:#1a1a1f;border:1px solid #444;border-radius:20px;padding:2px 12px;width:max-content;margin:0 auto 4px}
+.badge b{font:700 26px 'Noto Serif KR',serif;letter-spacing:2px;color:#eee;text-shadow:0 2px 6px #000}
+/* 받침대 */
+.peds{display:flex;justify-content:center;gap:26px;margin:18px 0 6px;flex-wrap:wrap}
+.ped{width:190px;text-align:center}
+.top{display:flex;flex-wrap:wrap-reverse;justify-content:center;align-content:flex-start;gap:4px;padding-bottom:3px;min-height:70px}
+.cube{width:92px;height:66px;background:linear-gradient(#e9e6df,#bdb9ae);border:1px solid #777;border-radius:3px;color:#222;font:800 38px 'Noto Serif KR',serif;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 3px #0008}
+.box{position:relative;height:118px;border-radius:4px;box-shadow:0 8px 14px #000a, inset 0 0 0 2px #0003}
+.box::before{content:"";position:absolute;left:-4px;right:-4px;top:-8px;height:16px;border-radius:3px;background:var(--lt);box-shadow:0 2px 3px #0006}
+.box::after{content:"";position:absolute;inset:14px 14px 10px;border-radius:6px;background:radial-gradient(circle at 50% 40%,#fff3,transparent 65%);}
+.box.red{--c:#c4333b;--lt:#e5555b;background:linear-gradient(#d9444b,#a1262d)}
+.box.green{--c:#2f9e5a;--lt:#4cc27a;background:linear-gradient(#3cae68,#217443)}
+.box.blue{--c:#2f55c8;--lt:#5079e6;background:linear-gradient(#3c63d8,#1f3b92)}
+.box i{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:900 54px 'Noto Serif KR',serif;color:#fff6;font-style:normal;text-shadow:0 2px 4px #0006}
+.sum{margin-top:8px;font:800 20px 'Noto Serif KR',serif}
+.sum small{font-size:12px;color:#9aa0ad;font-weight:600}.sum.hot{color:#ff6b6b}
+/* 플레이어 호 */
+.seats{display:flex;justify-content:center;gap:10px;padding:10px 16px 0;flex-wrap:wrap}
+.seat{width:104px;text-align:center;position:relative}
+.seat .picks{height:46px;display:flex;justify-content:center;align-items:center;gap:6px}
+.pcard{width:30px;height:40px;background:#efe6d3;color:#222;border:1px solid #888;border-radius:3px;font:700 20px 'Noto Serif KR',serif;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 3px #0007}
+.pcard.back{background:repeating-linear-gradient(45deg,#3a3d47 0 4px,#2b2d35 4px 8px);color:transparent}
+.dot{width:20px;height:20px;border-radius:50%;border:2px solid #fff8;box-shadow:0 1px 3px #000a}
+.dot.red{background:#d63a42}.dot.green{background:#2fa564}.dot.blue{background:#3a62d8}
+.dot.rainbow{background:conic-gradient(#d63a42,#2fa564,#3a62d8,#d63a42)}
+.dot.q{background:#444;border-style:dashed}
+.avatar{width:46px;height:46px;margin:6px auto 2px;transform:rotate(45deg);background:linear-gradient(135deg,#2c3a8c,#7b2a5a);border:2px solid #cfd3ff55;border-radius:6px;box-shadow:0 3px 8px #000a}
+.seat.me .avatar{border-color:#b69cff;box-shadow:0 0 0 3px #8a63ff55,0 3px 8px #000a}
+.seat.turn .avatar{border-color:#fff;box-shadow:0 0 0 3px #ffffff66,0 3px 8px #000a}
+.tag-lead{position:absolute;top:44px;right:8px;background:#c23a3a;color:#fff;font-size:11px;font-weight:800;border-radius:50%;width:20px;height:20px;line-height:20px}
+.nm{font-size:12px;margin-top:8px;color:#d6d8df;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.coin{display:inline-block;margin-top:2px;min-width:22px;height:22px;line-height:20px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffe98a,#d9a800);border:2px solid #8a6a00;color:#3a2a00;font-weight:800;font-size:12px}
+.status{display:inline-block;margin-top:3px;font-size:11px;background:#5b3fb0;border-radius:4px;padding:1px 8px;color:#fff;font-weight:700}
+/* 제출 패널 */
+.panel{width:min(440px,92%);margin:18px auto 22px;background:#161821;border:1px solid #2c2f3a;border-radius:14px;padding:18px}
+.say{text-align:center;color:#a8abb7;font-size:13px;margin-bottom:10px}
+.bar{height:5px;border-radius:3px;background:#2a2c38;overflow:hidden;margin-bottom:16px}.bar i{display:block;height:100%;width:72%;background:#8a63ff;border-radius:3px}
+.cards{display:flex;gap:7px;justify-content:center;margin-bottom:14px}
+.card{width:50px;height:68px;border-radius:7px;background:linear-gradient(#f4ead5,#e2d6bc);border:2px solid #b7a98a;color:#222;font:700 26px 'Noto Serif KR',serif;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 5px #0008}
+.card.sel{transform:translateY(-10px);border-color:#8a63ff;box-shadow:0 0 0 3px #8a63ff88,0 8px 12px #000a}
+.card.used{opacity:.25}
+.chips{display:flex;gap:9px;justify-content:center;margin-bottom:16px}
+.chip{width:40px;height:40px;border-radius:50%;border:3px solid #0006;box-shadow:inset 0 -3px 5px #0005,0 2px 4px #000a}
+.chip.red{background:#b3132f}.chip.green{background:#0f9060}.chip.blue{background:#1e50d0}
+.chip.rainbow{background:radial-gradient(circle,#1f9d62 0 30%,#d03a40 31% 48%,#2655d4 49%)}
+.chip.sel{outline:3px solid #fff;outline-offset:2px;transform:translateY(-4px)}.chip.used{opacity:.22}
+.go{display:block;width:100%;padding:14px;border-radius:10px;border:0;background:#6f4cd6;color:#fff;font:800 17px inherit;font-family:inherit}
+/* 올리는 단계 */
+.center{display:flex;justify-content:center;align-items:center;gap:22px;padding:22px 10px 8px;flex-wrap:wrap}
+.curwho{text-align:center}
+.curwho .avatar{margin:4px auto 6px}
+.bigcard{width:62px;height:84px;border-radius:7px;background:linear-gradient(#fff,#d8d8d8);border:2px solid #999;color:#222;font:700 40px 'Noto Serif KR',serif;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 12px #000a}
+.bigdot{width:42px;height:42px;border-radius:50%;border:3px solid #fff9;box-shadow:0 3px 6px #000a}
+.btns{display:flex;gap:10px;justify-content:center;padding:10px 0 20px}
+.btns button{padding:10px 16px;border-radius:9px;border:0;font:700 14px inherit;font-family:inherit;color:#fff}
+.b-pass{background:#3a3d4a}.b-red{background:#c4333b}.b-green{background:#2f9e5a}.b-blue{background:#2f55c8}
+.feed{text-align:center;font-size:12px;color:#a8abb7;padding:0 0 14px}.feed b{color:#ff8d8d}
+.note{max-width:980px;width:100%;font-size:13px;color:#a8abb7;line-height:1.7}
+</style></head><body>
+
+<div class="note"><b style="color:#fff">시안 (아직 게임에는 적용 안 됨)</b><br>참고 이미지의 분위기를 가져와서 ① 제출 화면 ② 올리는 화면 두 가지를 만들어 봤어요. 고르시면 그대로 게임에 적용할게요.<br>수정 반영: 받침대는 그림 없이 단색 블록, 숫자 블록을 크게(받침대 폭에 꽉 차게), 올리기 버튼에서 합계 예측·경고 제거, 합계 빨간 강조 제거.</div>
+
+<h2>① 제출 화면 — 받침대 위에 큐브, 자리마다 낸 카드/칩, 아래에 제출 패널</h2>
+<div class="stage">
+  <div class="badge"><small>감독 예치</small><b>무거운 13</b></div>
+  <div class="peds">
+    <div class="ped"><div class="top"><div class="cube">6</div><div class="cube">3</div></div><div class="box red"></div><div class="sum">9<small>/13</small></div></div>
+    <div class="ped"><div class="top"><div class="cube">5</div></div><div class="box green"></div><div class="sum">5<small>/13</small></div></div>
+    <div class="ped"><div class="top"></div><div class="box blue"></div><div class="sum">0<small>/13</small></div></div>
+  </div>
+  <div class="seats">
+    <div class="seat"><div class="picks"><div class="pcard back"></div><div class="dot q"></div></div><div class="avatar"></div><div class="nm">서출구</div><span class="coin">2</span></div>
+    <div class="seat"><div class="picks"><div class="pcard back"></div><div class="dot q"></div></div><div class="avatar"></div><span class="tag-lead">선</span><div class="nm">유리사</div><span class="coin">0</span></div>
+    <div class="seat me"><div class="picks"><div class="pcard">3</div><div class="dot red"></div></div><div class="avatar"></div><div class="nm">나</div><span class="coin">1</span><br><span class="status">제출 완료</span></div>
+    <div class="seat"><div class="picks"><div class="pcard back"></div><div class="dot q"></div></div><div class="avatar"></div><div class="nm">게스트</div><span class="coin">4</span></div>
+  </div>
+  <div class="panel">
+    <div class="say">바위 카드와 색깔 칩을 제출해주세요.</div>
+    <div class="bar"><i></i></div>
+    <div class="cards"><div class="card">0</div><div class="card used">1</div><div class="card">2</div><div class="card sel">3</div><div class="card">4</div><div class="card">5</div><div class="card">6</div></div>
+    <div class="chips"><div class="chip red sel"></div><div class="chip red"></div><div class="chip green"></div><div class="chip green"></div><div class="chip blue"></div><div class="chip blue used"></div><div class="chip rainbow"></div></div>
+    <button class="go">제출</button>
+  </div>
+</div>
+
+<h2>② 올리는 화면 — 지금 차례인 사람과 카드·칩을 한가운데 크게, 받침대 위에 큐브가 쌓임</h2>
+<div class="stage">
+  <div class="badge"><small>감독 예치</small><b>무거운 13</b></div>
+  <div class="center">
+    <div class="curwho"><div class="avatar"></div><span class="status">내 차례</span><div class="nm">나 · 벌점 <span class="coin">1</span></div></div>
+    <div class="bigcard">5</div>
+    <div class="bigdot" style="background:conic-gradient(#d63a42,#2fa564,#3a62d8,#d63a42)"></div>
+    <div class="peds" style="margin:0">
+      <div class="ped" style="width:150px"><div class="top"><div class="cube">6</div><div class="cube">3</div></div><div class="box red" style="height:96px"></div><div class="sum">9<small>/13</small></div></div>
+      <div class="ped" style="width:150px"><div class="top"></div><div class="box green" style="height:96px"></div><div class="sum">0<small>/13</small></div></div>
+      <div class="ped" style="width:150px"><div class="top"><div class="cube">4</div></div><div class="box blue" style="height:96px"></div><div class="sum">4<small>/13</small></div></div>
+    </div>
+  </div>
+  <div class="btns"><button class="b-red">빨강에 올리기</button><button class="b-green">초록에 올리기</button><button class="b-blue">파랑에 올리기</button><button class="b-pass">패스</button></div>
+  <div class="seats">
+    <div class="seat"><div class="picks"><div class="pcard">6</div><div class="dot green"></div></div><div class="avatar"></div><div class="nm">서출구</div><span class="coin">2</span><br><span class="status" style="background:#3a3d4a">완료</span></div>
+    <div class="seat"><div class="picks"><div class="pcard">4</div><div class="dot blue"></div></div><div class="avatar"></div><span class="tag-lead">선</span><div class="nm">유리사</div><span class="coin">0</span><br><span class="status" style="background:#3a3d4a">완료</span></div>
+    <div class="seat me turn"><div class="picks"><div class="pcard">5</div><div class="dot rainbow"></div></div><div class="avatar"></div><div class="nm">나</div><span class="coin">1</span><br><span class="status">차례</span></div>
+    <div class="seat"><div class="picks"><div class="pcard">3</div><div class="dot red"></div></div><div class="avatar"></div><div class="nm">게스트</div><span class="coin">4</span><br><span class="status" style="background:#3a3d4a">대기</span></div>
+  </div>
+  <div class="feed" style="padding-top:12px">유리사: 파랑에 4 (합 4) · 서출구: 초록에 6 → <b>폭발! 큐브 0개</b></div>
+</div>
+</body></html>

@@ -104,7 +104,7 @@
   /* ---------- 온라인 방 (PeerJS: 방장 브라우저가 서버 역할) ---------- */
   const NET_PREFIX = 'dvp26-';
   const MAX_ROOM = 8;
-  const ONLINE_GAMES = ['memorypoker', 'gradation', 'colorlink', 'hitstay', 'heavy13']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
+  const ONLINE_GAMES = ['memorypoker', 'gradation', 'colorlink', 'hitstay', 'heavy13', 'wallgo']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
   const HS_ROUND_CAP = 8; // 토너먼트 한 판에서 HIT, STAY를 최대 몇 핸드까지 하는지
   const HS_MAX_PLAYERS = 6;
   const onlineName = (id) => (id === 'hitstay' ? 'HIT, STAY' : Core.GAMES[id].name);
@@ -113,6 +113,7 @@
   const roomCfg = { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament', hsMax: 5, hsMode: 'quick' };
   const net = { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null, chat: [], draft: '', token: null, tokens: {}, hs: null, hsOver: false, settings: { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament' } };
   let ol = null; // 온라인 기억포커 진행 상태
+  let wgo = null; // 온라인 벽바둑 화면 상태 { v, at, sel, mv, flash }
   let hvo = null; // 온라인 무거운 13 화면 상태 { v, at, sel, flash }
   let gdo = null; // 온라인 그라데이션 화면 상태 { v: 방장이 보낸 화면 데이터, at, myArr, selBin, flash }
 
@@ -131,8 +132,10 @@
     if (net.game && net.game.duelTimer) clearInterval(net.game.duelTimer);
     if (net.game && net.game.hsr) { net.game.hsr.driver.stop(); net.game.hsr = null; }
     if (net.game && net.game.h13Timer) clearInterval(net.game.h13Timer);
+    if (net.game && net.game.wgTimer) clearInterval(net.game.wgTimer);
     gdo = null;
     hvo = null;
+    wgo = null;
     if (net.hs && net.hs.driver) net.hs.driver.stop();
     hsMounted = false;
     Object.assign(net, { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null, chat: [], draft: '', token: null, tokens: {}, hs: null, hsOver: false, settings: { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament' } });
@@ -250,6 +253,7 @@
       } else if (gid && m.t === 'hsact') hsHostAct(gid, m.a);
       else if (gid && m.t === 'gdact') duelAct(gid, m.a);
       else if (gid && m.t === 'hvact') h13Act(gid, m.a);
+      else if (gid && m.t === 'wgact') wgAct(gid, m.a);
       else if (gid && m.t === 'chat') {
         const text = String(m.text || '').trim().slice(0, 200);
         const p = net.players.find((x) => x.id === gid);
@@ -462,6 +466,8 @@
     else if (m.t === 'gderr') gdoFlash(m.err);
     else if (m.t === 'hvv') { net.phase = 'playing'; bgm('game'); hvoOnView(m.v); }
     else if (m.t === 'hverr') hvoFlash(m.err);
+    else if (m.t === 'wgv') { net.phase = 'playing'; bgm('game'); wgoOnView(m.v); }
+    else if (m.t === 'wgerr') wgoFlash(m.err);
     else if (m.t === 'lobby') {
       net.players = m.players;
       if (m.settings) net.settings = m.settings;
@@ -1044,6 +1050,7 @@
     g.hard = Infinity;
     g.h13 = H13Online.create(pl.map((p) => ({ id: p.id, name: p.name, ai: !!p.ai })), Date.now());
     hvo = null;
+    wgo = null;
     h13Push();
     g.h13Timer = setInterval(h13Tick, 250);
   }
@@ -1162,6 +1169,138 @@
     $app.innerHTML = h13Html(m);
   }
 
+  /* ---------- 토너먼트의 한 판: 벽바둑 (온라인, 2~3명) ---------- */
+  // 방장 브라우저가 판정(WGOnline)하고, 모두에게 같은 판을 보낸다. 한 수(이동+벽)는 한 번에 보내서 판정한다.
+  function wgBegin(g) {
+    const pl = g.alive.map((id) => g.players.find((p) => p.id === id));
+    g.finished = false;
+    g.subs = {};
+    g.hard = Infinity;
+    g.wg = WGOnline.create(pl.map((p) => ({ id: p.id, name: p.name, ai: !!p.ai })), Date.now());
+    wgo = null;
+    wgPush();
+    g.wgTimer = setInterval(wgTick, 250);
+  }
+
+  function wgPush() {
+    const g = net.game;
+    if (!g || !g.wg) return;
+    const now = Date.now();
+    Object.entries(net.conns).forEach(([id, c]) => send(c, { t: 'wgv', v: WGOnline.view(g.wg, id, now) }));
+    wgoOnView(WGOnline.view(g.wg, 'h', now));
+  }
+
+  function wgTick() {
+    const g = net.game;
+    if (!g || !g.wg || g.finished) return;
+    const D = g.wg;
+    D.ids.forEach((id) => { if (id !== 'h' && !D.ai[id] && !net.conns[id]) WGOnline.setAuto(D, id); }); // 연결이 끊기면 자동으로 둔다
+    const changed = WGOnline.tick(D, Date.now());
+    if (D.over) return wgConclude(g);
+    if (changed) wgPush();
+  }
+
+  function wgConclude(g) {
+    if (g.wgTimer) clearInterval(g.wgTimer);
+    g.wgTimer = null;
+    const sm = WGOnline.summary(g.wg);
+    const nameOf = (id) => (g.players.find((p) => p.id === id) || {}).name;
+    g.wg = null;
+    hostConclude(sm.order.map((id, i) => ({ id, name: nameOf(id), rank: i + 1 })), { wg: { score: sm.score, max: sm.max, single: sm.single } });
+  }
+
+  function wgAct(id, a) {
+    const g = net.game;
+    if (!g || !g.wg || g.finished) return;
+    const r = WGOnline.act(g.wg, id, a, Date.now());
+    if (!r.ok) {
+      if (id === 'h') wgoFlash(r.err);
+      else if (net.conns[id]) send(net.conns[id], { t: 'wgerr', err: r.err });
+      return;
+    }
+    wgPush();
+  }
+
+  function wgResultBody(m) {
+    const rows = m.results.map((r) => `<p>${r.rank}위 ${esc(r.name)} · ${m.wg.score[r.id]}칸 (최대 ${m.wg.max[r.id]})</p>`).join('');
+    return `<div class="card-box hist"><h3>벽바둑 결과</h3><p class="muted">자기 말만 있는 구역의 칸 수가 점수예요.${m.wg.single ? '' : ' 더 이상 움직일 수 없어 끝났어요. (말이 섞인 구역은 점수 없음)'}</p>${rows}</div>`;
+  }
+
+  /* --- 화면 --- */
+  const wgoSend = (a) => (net.role === 'host' ? wgAct('h', a) : send(net.hostConn, { t: 'wgact', a }));
+  const wgoLeft = () => Math.max(0, wgo.v.left - (Date.now() - wgo.at));
+  const wgoMine = () => !!wgo && !wgo.v.spectator && wgo.v.actor === wgo.v.me && (wgo.v.phase === 'place' || wgo.v.phase === 'play');
+
+  function wgoOnView(v) {
+    if (v.over) return; // 결과 화면이 곧 뜬다
+    const prev = wgo;
+    wgo = prev || { sel: null, mv: null, flash: '' };
+    if (!prev || prev.v.actor !== v.actor || prev.v.seqIdx !== v.seqIdx || JSON.stringify(prev.v.last) !== JSON.stringify(v.last)) { wgo.sel = null; wgo.mv = null; }
+    wgo.v = v;
+    wgo.at = Date.now();
+    if (!prev) { stopTicker(); ticker = setInterval(wgoTick, 250); }
+    wgoRender();
+    if (!prev) window.scrollTo(0, 0);
+  }
+
+  function wgoFlash(msg) {
+    if (!wgo) return;
+    wgo.flash = msg;
+    wgoRender();
+    clearTimeout(wgo.flashT);
+    wgo.flashT = setTimeout(() => { if (wgo) { wgo.flash = ''; wgoRender(); } }, 2500);
+  }
+
+  function wgoTick() {
+    if (!wgo) return;
+    const t = document.getElementById('timer');
+    if (t && wgoMine()) {
+      const sec = Math.ceil(wgoLeft() / 1000);
+      t.textContent = fmtTime(sec);
+      t.classList.toggle('low', sec <= 15);
+    }
+  }
+
+  function wgoRender() {
+    if (!wgo) return;
+    const v = wgo.v, WG = Wallgo;
+    const W = { order: v.order, walls: new Set(v.walls), pieces: v.pieces.map((p) => ({ ...p })), breaks: { ...v.breaks }, phase: v.phase === 'place' ? 'place' : 'play', over: false };
+    const COLORS = ['#e5484d', '#4c8dff', '#e8b93c'];
+    const colorOf = (pid) => COLORS[v.order.indexOf(pid)];
+    const nm = (id) => esc(v.names[id] || '');
+    const mine = wgoMine();
+    let sel = null, selMoves = [], moved = null, sub = 'select';
+    if (mine && v.phase === 'play' && wgo.sel) {
+      const p = W.pieces.find((q) => q.id === wgo.sel);
+      if (p && wgo.mv) { WG.applyMove(W, p, wgo.mv); moved = p; sub = 'wall'; }
+      else if (p) { sel = p; selMoves = WG.moves(W, p); }
+    }
+    const lastP = v.last && v.last.kind === 'turn' ? { r: v.last.to[0], c: v.last.to[1] } : null;
+    const flash = v.last ? (v.last.kind === 'turn' ? { piece: lastP, wall: v.last.wall } : { piece: { r: v.last.r, c: v.last.c }, wall: null }) : null;
+    const board = wgBoardSvg({ pre: 'wgo', W, interactive: mine, sub, sel, selMoves, moved, flash, colorOf });
+    const pills = v.order.map((id) => `<span class="pill" style="border-left:6px solid ${colorOf(id)}">${nm(id)}${id === v.me ? ' (나)' : ''} ${v.phase !== 'place' ? v.scores[id] + '칸' : ''}${v.order.length === 3 ? ` · 부수기 ${v.breaks[id]}` : ''}</span>`).join('');
+    let info;
+    if (v.phase === 'ended') info = '게임 종료! 결과를 정리하는 중…';
+    else if (v.phase === 'place') {
+      const t = v.placeType === 'circle' ? '동그라미 ●' : '네모 ■';
+      info = mine ? `내 말(${t})을 놓을 빈 칸을 누르세요` : `${nm(v.actor)}: ${t} 말을 놓는 중…`;
+    } else if (!mine) info = v.spectator ? `${nm(v.actor)} 차례…` : `${nm(v.actor)} 차례… (기다리는 중)`;
+    else if (sub === 'wall') info = '벽을 세울 면(노란 선)을 누르세요';
+    else if (!sel) info = '움직일 내 말을 누르세요';
+    else info = `이동할 칸을 누르세요${selMoves.some((m) => m.broke) ? ' (점선 원 = 벽 부수기)' : ''}`;
+    const sec = Math.ceil(wgoLeft() / 1000);
+    const back = mine && v.phase === 'play' && (wgo.mv ? '<button class="btn secondary" data-act="wgoCancel">이동 취소</button>' : wgo.sel ? '<button class="btn secondary" data-act="wgoCancel">말 선택 취소</button>' : '');
+    $app.innerHTML = `
+      <div class="topbar"><span class="pill">벽바둑 ${v.order.length}인</span>${v.spectator ? '<span class="pill warn">관전 중</span>' : ''}</div>
+      <div class="timer ${sec <= 15 ? 'low' : ''}" id="timer">${mine ? fmtTime(sec) : '·'}</div>
+      <p class="sub">${info}</p>
+      ${board}
+      <div class="seg" style="gap:6px">${pills}</div>
+      ${back || ''}
+      ${wgo.flash ? `<p class="notice">${esc(wgo.flash)}</p>` : ''}
+      <p class="muted center">● 동그라미: 1칸 또는 1칸+90° 꺾기 · ■ 네모: 직진 1~2칸<br>이동 후 그 말의 네 면 중 한 곳에 벽을 세웁니다.</p>`;
+  }
+
   /* ---------- 온라인 기억포커 ---------- */
   function hostStart() {
     if (net.role !== 'host' || net.phase !== 'lobby' || net.players.length < 2) return;
@@ -1196,7 +1335,7 @@
   function resolveOnlineGame(g) {
     const planned = g.gameList[g.round - 1];
     const duelOk = g.alive.length === 2;
-    const ok = (id) => (duelOk || !DUEL_GAMES.includes(id)) && (id !== 'hitstay' || g.alive.length <= HS_MAX_PLAYERS);
+    const ok = (id) => (duelOk || !DUEL_GAMES.includes(id)) && (id !== 'hitstay' || g.alive.length <= HS_MAX_PLAYERS) && (id !== 'wallgo' || (g.alive.length >= 2 && g.alive.length <= 3));
     const prev = g.curGame;
     if (net.settings.mode === 'pick') return ok(planned) ? planned : 'memorypoker';
     const pool = ONLINE_GAMES.filter((id) => ok(id) && id !== prev);
@@ -1217,6 +1356,9 @@
     if (g.h13Timer) clearInterval(g.h13Timer);
     g.h13Timer = null;
     g.h13 = null;
+    if (g.wgTimer) clearInterval(g.wgTimer);
+    g.wgTimer = null;
+    g.wg = null;
     g.curGame = resolveOnlineGame(g);
     const final = g.round === g.total;
     const msg = {
@@ -1252,6 +1394,7 @@
     if (DUEL_GAMES.includes(g.curGame)) return duelBegin(g);
     if (g.curGame === 'hitstay') return hsRoundBegin(g);
     if (g.curGame === 'heavy13') return h13Begin(g);
+    if (g.curGame === 'wallgo') return wgBegin(g);
     g.dealt = Poker.deal();
     g.subs = {};
     g.finished = false;
@@ -1300,7 +1443,7 @@
 
   function hostMaybeFinish() {
     const g = net.game;
-    if (!g || g.finished || g.duel || g.hsr || g.h13) return; // 1:1 대결·HIT, STAY는 자체 진행(끊기면 자동 행동)
+    if (!g || g.finished || g.duel || g.hsr || g.h13 || g.wg) return; // 1:1 대결·HIT, STAY는 자체 진행(끊기면 자동 행동)
     const isHere = (id) => id === 'h' || net.conns[id] || (g.players.find((p) => p.id === id) || {}).ai;
     const connected = g.alive.filter(isHere);
     if (connected.every((id) => g.subs[id])) hostFinish();
@@ -1448,6 +1591,7 @@
     ol.phase = 'result';
     gdo = null;
     hvo = null;
+    wgo = null;
     const host = net.role === 'host';
     const mine = (results.find((r) => r.id === net.myId) || {}).picks || [];
     const amIn = results.some((r) => r.id === net.myId);
@@ -1456,7 +1600,7 @@
       .map((r) => `<div class="row ${r.id === net.myId ? 'me' : ''} ${eliminated.includes(r.id) ? 'out' : ''}">
         <span class="rk">${r.rank}</span>
         <span class="nm">${esc(r.name)}</span>
-        ${m.h13 ? `<span class="meta">벌점 ${m.h13.penalty[r.id]}</span>` : m.hsr ? `<span class="meta">칩 ${m.hsr.chips[r.id]}</span>` : m.duel ? `<span class="meta">${m.duel.score[r.id] || 0}점${m.duel.forfeit === r.id ? ' · 기권' : ''}</span>` : r.picks ? `<span class="cards">${r.picks.map((i) => cardHtml(dealt.grid[i], 'sm')).join('')}</span><span class="meta">${r.hand}</span>` : '<span class="meta">미제출</span>'}
+        ${m.wg ? `<span class="meta">${m.wg.score[r.id]}칸</span>` : m.h13 ? `<span class="meta">벌점 ${m.h13.penalty[r.id]}</span>` : m.hsr ? `<span class="meta">칩 ${m.hsr.chips[r.id]}</span>` : m.duel ? `<span class="meta">${m.duel.score[r.id] || 0}점${m.duel.forfeit === r.id ? ' · 기권' : ''}</span>` : r.picks ? `<span class="cards">${r.picks.map((i) => cardHtml(dealt.grid[i], 'sm')).join('')}</span><span class="meta">${r.hand}</span>` : '<span class="meta">미제출</span>'}
         ${eliminated.includes(r.id) ? '<span class="badge-out">탈락</span>' : ''}
       </div>`)
       .join('');
@@ -1469,7 +1613,7 @@
       <div class="topbar"><span class="pill">${round} / ${total}판 결과</span><span class="pill">${esc(m.game || '기억포커')}</span></div>
       <div class="center">${headline}</div>
       ${amIn && meOut && !finished ? '<div class="notice">탈락했습니다. 남은 판은 관전합니다.</div>' : ''}
-      ${m.h13 ? h13ResultBody(m) : m.hsr ? hsResultBody(m) : m.duel ? duelResultBody(m) : `<div class="card-box">
+      ${m.wg ? wgResultBody(m) : m.h13 ? h13ResultBody(m) : m.hsr ? hsResultBody(m) : m.duel ? duelResultBody(m) : `<div class="card-box">
         <h3>공유 카드</h3>
         <div class="shared">${dealt.shared.map((c) => cardHtml(c)).join('')}</div>
         <h3>정답 격자</h3>
@@ -2406,6 +2550,70 @@
     window.scrollTo(0, 0);
   }
 
+  // 벽바둑 판 그리기 (혼자 하기·온라인 공용)
+  function wgBoardSvg(m) {
+    const WG = Wallgo, { pre, W, interactive, sub, sel, selMoves, moved, flash, colorOf } = m;
+    const CELL = 44, PAD = 8, SIZE = WG.N * CELL + PAD * 2;
+      const a = WG.analyze(W);
+      const X = (c) => PAD + c * CELL, Y = (r) => PAD + r * CELL;
+      let s = `<svg class="board" viewBox="0 0 ${SIZE} ${SIZE}" xmlns="http://www.w3.org/2000/svg">`;
+      s += `<rect x="0" y="0" width="${SIZE}" height="${SIZE}" rx="10" fill="#2b2358"/>${clDefs()}`;
+      for (let r = 0; r < WG.N; r++) {
+        for (let c = 0; c < WG.N; c++) {
+          const reg = a.regions[a.cellRegion[r][c]];
+          const owners = Object.keys(reg.counts);
+          const tint = W.phase === 'play' && owners.length === 1 ? colorOf(owners[0]) : null;
+          s += `<rect x="${X(c)}" y="${Y(r)}" width="${CELL}" height="${CELL}" fill="${tint || '#272b38'}" fill-opacity="${tint ? 0.3 : 1}" stroke="#14161c" stroke-width="1" ${interactive ? `data-act="${pre}Cell" data-r="${r}" data-c="${c}"` : ''}/>`;
+        }
+      }
+      // 이동 가능 칸
+      if (interactive && sub === 'select' && sel) {
+        selMoves.forEach((m) => {
+          const cx = X(m.to[1]) + CELL / 2, cy = Y(m.to[0]) + CELL / 2;
+          s += `<circle cx="${cx}" cy="${cy}" r="${m.broke ? 9 : 6}" fill="${m.broke ? 'none' : '#fff'}" stroke="#fff" stroke-width="${m.broke ? 3 : 0}" stroke-dasharray="${m.broke ? '3 3' : ''}" fill-opacity="0.85" pointer-events="none"/>`;
+        });
+      }
+      // 방금 세운 벽 / 움직인 말: 옅은 빛 (2초)
+      if (flash && flash.wall) {
+        const k = flash.wall;
+        const [r, c] = k.slice(1).split(',').map(Number);
+        const [x1, y1, x2, y2] = k[0] === 'H' ? [X(c), Y(r + 1), X(c + 1), Y(r + 1)] : [X(c + 1), Y(r), X(c + 1), Y(r + 1)];
+        s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#ffe9a8" stroke-width="16" stroke-linecap="round" stroke-opacity="0.4" pointer-events="none" class="glow"/>`;
+      }
+      if (flash && flash.piece) {
+        s += `<circle cx="${X(flash.piece.c) + CELL / 2}" cy="${Y(flash.piece.r) + CELL / 2}" r="23" fill="#ffe9a8" fill-opacity="0.4" pointer-events="none" class="glow"/>`;
+      }
+      // 벽
+      W.walls.forEach((k) => {
+        const [t, rest] = [k[0], k.slice(1)];
+        const [r, c] = rest.split(',').map(Number);
+        if (t === 'H') s += `<line x1="${X(c)}" y1="${Y(r + 1)}" x2="${X(c + 1)}" y2="${Y(r + 1)}" stroke="#f5f5f0" stroke-width="6" stroke-linecap="round" pointer-events="none"/>`;
+        else s += `<line x1="${X(c + 1)}" y1="${Y(r)}" x2="${X(c + 1)}" y2="${Y(r + 1)}" stroke="#f5f5f0" stroke-width="6" stroke-linecap="round" pointer-events="none"/>`;
+      });
+      // 말
+      W.pieces.forEach((p) => {
+        const cx = X(p.c) + CELL / 2, cy = Y(p.r) + CELL / 2;
+        const on = (sel && sel === p) || (moved && moved === p);
+        const stroke = on ? '#fff' : '#14161c';
+        if (p.type === 'circle') s += `<circle cx="${cx}" cy="${cy}" r="14" fill="${colorOf(p.owner)}" stroke="${stroke}" stroke-width="${on ? 3 : 2}" pointer-events="none"/>`;
+        else s += `<rect x="${cx - 13}" y="${cy - 13}" width="26" height="26" rx="3" fill="${colorOf(p.owner)}" stroke="${stroke}" stroke-width="${on ? 3 : 2}" pointer-events="none"/>`;
+      });
+      // 벽 설치 후보 면
+      if (interactive && sub === 'wall' && moved) {
+        WG.wallFaces(W, moved.r, moved.c).forEach((d) => {
+          const r = moved.r, c = moved.c;
+          let x1, y1, x2, y2;
+          if (d === 0) { x1 = X(c); y1 = Y(r); x2 = X(c + 1); y2 = y1; }
+          else if (d === 2) { x1 = X(c); y1 = Y(r + 1); x2 = X(c + 1); y2 = y1; }
+          else if (d === 3) { x1 = X(c); y1 = Y(r); x2 = x1; y2 = Y(r + 1); }
+          else { x1 = X(c + 1); y1 = Y(r); x2 = x1; y2 = Y(r + 1); }
+          s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#e8b93c" stroke-width="9" stroke-linecap="round" stroke-opacity="0.9" data-act="${pre}Wall" data-d="${d}" style="cursor:pointer"/>`;
+        });
+      }
+      s += '</svg>';
+      return s;
+  }
+
   /* ---------- 벽바둑 ---------- */
   function runWall() {
     const WG = Wallgo;
@@ -2432,64 +2640,7 @@
     const isMyTurn = () => !G.over && meAlive && myTurnPid() === 'p0';
 
     function boardSvg(interactive) {
-      const a = WG.analyze(G);
-      const X = (c) => PAD + c * CELL, Y = (r) => PAD + r * CELL;
-      let s = `<svg class="board" viewBox="0 0 ${SIZE} ${SIZE}" xmlns="http://www.w3.org/2000/svg">`;
-      s += `<rect x="0" y="0" width="${SIZE}" height="${SIZE}" rx="10" fill="#2b2358"/>${clDefs()}`;
-      for (let r = 0; r < WG.N; r++) {
-        for (let c = 0; c < WG.N; c++) {
-          const reg = a.regions[a.cellRegion[r][c]];
-          const owners = Object.keys(reg.counts);
-          const tint = G.phase === 'play' && owners.length === 1 ? colorOf(owners[0]) : null;
-          s += `<rect x="${X(c)}" y="${Y(r)}" width="${CELL}" height="${CELL}" fill="${tint || '#272b38'}" fill-opacity="${tint ? 0.3 : 1}" stroke="#14161c" stroke-width="1" ${interactive ? `data-act="wgCell" data-r="${r}" data-c="${c}"` : ''}/>`;
-        }
-      }
-      // 이동 가능 칸
-      if (interactive && sub === 'select' && sel) {
-        selMoves.forEach((m) => {
-          const cx = X(m.to[1]) + CELL / 2, cy = Y(m.to[0]) + CELL / 2;
-          s += `<circle cx="${cx}" cy="${cy}" r="${m.broke ? 9 : 6}" fill="${m.broke ? 'none' : '#fff'}" stroke="#fff" stroke-width="${m.broke ? 3 : 0}" stroke-dasharray="${m.broke ? '3 3' : ''}" fill-opacity="0.85" pointer-events="none"/>`;
-        });
-      }
-      // 방금 세운 벽 / 움직인 말: 옅은 빛 (2초)
-      if (flash && flash.wall) {
-        const k = flash.wall;
-        const [r, c] = k.slice(1).split(',').map(Number);
-        const [x1, y1, x2, y2] = k[0] === 'H' ? [X(c), Y(r + 1), X(c + 1), Y(r + 1)] : [X(c + 1), Y(r), X(c + 1), Y(r + 1)];
-        s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#ffe9a8" stroke-width="16" stroke-linecap="round" stroke-opacity="0.4" pointer-events="none" class="glow"/>`;
-      }
-      if (flash && flash.piece) {
-        s += `<circle cx="${X(flash.piece.c) + CELL / 2}" cy="${Y(flash.piece.r) + CELL / 2}" r="23" fill="#ffe9a8" fill-opacity="0.4" pointer-events="none" class="glow"/>`;
-      }
-      // 벽
-      G.walls.forEach((k) => {
-        const [t, rest] = [k[0], k.slice(1)];
-        const [r, c] = rest.split(',').map(Number);
-        if (t === 'H') s += `<line x1="${X(c)}" y1="${Y(r + 1)}" x2="${X(c + 1)}" y2="${Y(r + 1)}" stroke="#f5f5f0" stroke-width="6" stroke-linecap="round" pointer-events="none"/>`;
-        else s += `<line x1="${X(c + 1)}" y1="${Y(r)}" x2="${X(c + 1)}" y2="${Y(r + 1)}" stroke="#f5f5f0" stroke-width="6" stroke-linecap="round" pointer-events="none"/>`;
-      });
-      // 말
-      G.pieces.forEach((p) => {
-        const cx = X(p.c) + CELL / 2, cy = Y(p.r) + CELL / 2;
-        const on = (sel && sel === p) || (moved && moved === p);
-        const stroke = on ? '#fff' : '#14161c';
-        if (p.type === 'circle') s += `<circle cx="${cx}" cy="${cy}" r="14" fill="${colorOf(p.owner)}" stroke="${stroke}" stroke-width="${on ? 3 : 2}" pointer-events="none"/>`;
-        else s += `<rect x="${cx - 13}" y="${cy - 13}" width="26" height="26" rx="3" fill="${colorOf(p.owner)}" stroke="${stroke}" stroke-width="${on ? 3 : 2}" pointer-events="none"/>`;
-      });
-      // 벽 설치 후보 면
-      if (interactive && sub === 'wall' && moved) {
-        WG.wallFaces(G, moved.r, moved.c).forEach((d) => {
-          const r = moved.r, c = moved.c;
-          let x1, y1, x2, y2;
-          if (d === 0) { x1 = X(c); y1 = Y(r); x2 = X(c + 1); y2 = y1; }
-          else if (d === 2) { x1 = X(c); y1 = Y(r + 1); x2 = X(c + 1); y2 = y1; }
-          else if (d === 3) { x1 = X(c); y1 = Y(r); x2 = x1; y2 = Y(r + 1); }
-          else { x1 = X(c + 1); y1 = Y(r); x2 = x1; y2 = Y(r + 1); }
-          s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#e8b93c" stroke-width="9" stroke-linecap="round" stroke-opacity="0.9" data-act="wgWall" data-d="${d}" style="cursor:pointer"/>`;
-        });
-      }
-      s += '</svg>';
-      return s;
+      return wgBoardSvg({ pre: 'wg', W: G, interactive, sub, sel, selMoves, moved, flash, colorOf });
     }
 
     function infoText() {
@@ -3412,6 +3563,32 @@
       gdo.selBin = i;
       gdoRender();
     },
+    wgoCell: (el) => {
+      if (!wgoMine()) return;
+      const v = wgo.v, r = +el.dataset.r, c = +el.dataset.c, WG = Wallgo;
+      if (v.phase === 'place') return wgoSend({ type: 'place', r, c });
+      if (wgo.mv) return;
+      const W = { order: v.order, walls: new Set(v.walls), pieces: v.pieces.map((p) => ({ ...p })), breaks: { ...v.breaks }, phase: 'play', over: false };
+      const at = W.pieces.find((p) => p.r === r && p.c === c);
+      if (at && at.owner === v.me) { wgo.sel = at.id; wgoRender(); return; }
+      const p = wgo.sel && W.pieces.find((q) => q.id === wgo.sel);
+      const mv = p && WG.moves(W, p).find((m) => m.to[0] === r && m.to[1] === c);
+      if (!mv) return;
+      const from = [p.r, p.c];
+      WG.applyMove(W, p, mv);
+      if (!WG.wallFaces(W, p.r, p.c).length) { wgo.sel = null; return wgoSend({ type: 'turn', from, to: mv.to, face: null }); }
+      wgo.mv = mv;
+      wgoRender();
+    },
+    wgoWall: (el) => {
+      if (!wgoMine() || !wgo.sel || !wgo.mv) return;
+      const p = wgo.v.pieces.find((q) => q.id === wgo.sel);
+      const a = { type: 'turn', from: [p.r, p.c], to: wgo.mv.to, face: +el.dataset.d };
+      wgo.sel = null;
+      wgo.mv = null;
+      wgoSend(a);
+    },
+    wgoCancel: () => { if (!wgo) return; if (wgo.mv) wgo.mv = null; else wgo.sel = null; wgoRender(); },
     hvoCard: (el) => { if (hvo && hvo.v.phase === 'submit' && hvo.v.hand) { hvo.sel.card = +el.dataset.v; hvoRender(); } },
     hvoChip: (el) => { if (hvo && hvo.v.phase === 'submit' && hvo.v.hand) { hvo.sel.chip = el.dataset.v; hvoRender(); } },
     hvoSubmit: () => {
