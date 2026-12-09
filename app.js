@@ -104,7 +104,7 @@
   /* ---------- 온라인 방 (PeerJS: 방장 브라우저가 서버 역할) ---------- */
   const NET_PREFIX = 'dvp26-';
   const MAX_ROOM = 8;
-  const ONLINE_GAMES = ['memorypoker', 'gradation', 'colorlink', 'hitstay', 'heavy13', 'wallgo']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
+  const ONLINE_GAMES = ['memorypoker', 'gradation', 'colorlink', 'hitstay', 'heavy13', 'wallgo', 'codebreak']; // 온라인(같이 하기)으로 할 수 있는 게임. 나머지는 준비 중
   const HS_ROUND_CAP = 8; // 토너먼트 한 판에서 HIT, STAY를 최대 몇 핸드까지 하는지
   const HS_MAX_PLAYERS = 6;
   const onlineName = (id) => (id === 'hitstay' ? 'HIT, STAY' : Core.GAMES[id].name);
@@ -113,6 +113,7 @@
   const roomCfg = { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament', hsMax: 5, hsMode: 'quick' };
   const net = { role: null, peer: null, conns: {}, hostConn: null, myId: null, code: null, players: [], phase: 'lobby', seq: 0, game: null, chat: [], draft: '', token: null, tokens: {}, hs: null, hsOver: false, settings: { max: 5, rounds: 3, mode: 'random', games: [], kind: 'tournament' } };
   let ol = null; // 온라인 기억포커 진행 상태
+  let cbo = null; // 온라인 비밀 코드 해독 화면
   let wgo = null; // 온라인 벽바둑 화면 상태 { v, at, sel, mv, flash }
   let hvo = null; // 온라인 무거운 13 화면 상태 { v, at, sel, flash }
   let gdo = null; // 온라인 그라데이션 화면 상태 { v: 방장이 보낸 화면 데이터, at, myArr, selBin, flash }
@@ -132,6 +133,8 @@
     if (net.game && net.game.duelTimer) clearInterval(net.game.duelTimer);
     if (net.game && net.game.hsr) { net.game.hsr.driver.stop(); net.game.hsr = null; }
     if (net.game && net.game.h13Timer) clearInterval(net.game.h13Timer);
+    if (net.game && net.game.cbTimer) clearInterval(net.game.cbTimer);
+    cbo = null;
     if (net.game && net.game.wgTimer) clearInterval(net.game.wgTimer);
     gdo = null;
     hvo = null;
@@ -192,7 +195,7 @@
         ${seg(1, roomCfg.max - 1, roomCfg.rounds, 'roomRounds')}
         <p class="muted">판별 탈락 인원: ${Core.plan(roomCfg.max, roomCfg.rounds).join(' → ')}명 (마지막에 1명 생존)<br>모인 인원이 적으면 판 수가 자동으로 줄어요.</p>
         ${roomCfg.mode === 'pick' ? `<div class="pick-list">${pickRows}</div>` : '<p class="muted">판마다 게임이 무작위로 정해져요.</p>'}
-        <p class="muted">지금 같이 할 수 있는 게임: ${ONLINE_GAMES.map(onlineName).join(', ')} (나머지는 준비 중)<br>그라데이션·컬러 링크는 1:1 게임이라 남은 인원이 2명인 판에서만, HIT, STAY는 ${HS_MAX_PLAYERS}명 이하인 판에서만 열려요. 조건이 안 맞으면 기억포커로 진행돼요.</p>`}
+        <p class="muted">지금 같이 할 수 있는 게임: ${ONLINE_GAMES.map(onlineName).join(', ')}<br>그라데이션·컬러 링크는 1:1 게임이라 남은 인원이 2명인 판에서만, HIT, STAY는 ${HS_MAX_PLAYERS}명 이하인 판에서만 열려요. 조건이 안 맞으면 기억포커로 진행돼요.</p>`}
         ${err ? `<p class="notice">${esc(err)}</p>` : ''}
         <button class="btn" data-act="createRoomGo">방 만들기</button>
       </div>
@@ -253,6 +256,7 @@
       } else if (gid && m.t === 'hsact') hsHostAct(gid, m.a);
       else if (gid && m.t === 'gdact') duelAct(gid, m.a);
       else if (gid && m.t === 'hvact') h13Act(gid, m.a);
+      else if (gid && m.t === 'cbact') cbAct(gid, m.a);
       else if (gid && m.t === 'wgact') wgAct(gid, m.a);
       else if (gid && m.t === 'chat') {
         const text = String(m.text || '').trim().slice(0, 200);
@@ -466,6 +470,7 @@
     else if (m.t === 'gderr') gdoFlash(m.err);
     else if (m.t === 'hvv') { net.phase = 'playing'; bgm('game'); hvoOnView(m.v); }
     else if (m.t === 'hverr') hvoFlash(m.err);
+    else if (m.t === 'cbv') { net.phase = 'playing'; bgm('game'); cboView(m.v); }
     else if (m.t === 'wgv') { net.phase = 'playing'; bgm('game'); wgoOnView(m.v); }
     else if (m.t === 'wgerr') wgoFlash(m.err);
     else if (m.t === 'lobby') {
@@ -1359,6 +1364,10 @@
     if (g.wgTimer) clearInterval(g.wgTimer);
     g.wgTimer = null;
     g.wg = null;
+    if (g.cbTimer) clearInterval(g.cbTimer);
+    g.cbTimer = null;
+    g.cb = null;
+    cbo = null;
     g.curGame = resolveOnlineGame(g);
     const final = g.round === g.total;
     const msg = {
@@ -1395,6 +1404,7 @@
     if (g.curGame === 'hitstay') return hsRoundBegin(g);
     if (g.curGame === 'heavy13') return h13Begin(g);
     if (g.curGame === 'wallgo') return wgBegin(g);
+    if (g.curGame === 'codebreak') return cbBegin(g);
     g.dealt = Poker.deal();
     g.subs = {};
     g.finished = false;
@@ -1425,7 +1435,7 @@
 
   function hostOnSubmit(gid, m) {
     const g = net.game;
-    if (!g || g.finished || g.subs[gid] || !g.alive.includes(gid)) return;
+    if (!g || g.curGame !== 'memorypoker' || g.finished || g.subs[gid] || !g.alive.includes(gid)) return;
     const p = m.picks;
     if (!Array.isArray(p) || p.length !== 2 || p[0] === p[1] || !p.every((i) => Number.isInteger(i) && i >= 0 && i < 16)) return;
     g.subs[gid] = { picks: p.slice(), t: Math.min(60, Math.max(0, +m.sec || 0)) };
@@ -1443,7 +1453,7 @@
 
   function hostMaybeFinish() {
     const g = net.game;
-    if (!g || g.finished || g.duel || g.hsr || g.h13 || g.wg) return; // 1:1 대결·HIT, STAY는 자체 진행(끊기면 자동 행동)
+    if (!g || g.finished || g.duel || g.hsr || g.h13 || g.wg || g.cb) return; // 1:1 대결·HIT, STAY는 자체 진행(끊기면 자동 행동)
     const isHere = (id) => id === 'h' || net.conns[id] || (g.players.find((p) => p.id === id) || {}).ai;
     const connected = g.alive.filter(isHere);
     if (connected.every((id) => g.subs[id])) hostFinish();
@@ -1589,6 +1599,7 @@
     const { results, dealt, eliminated, alive, round, total, finished } = m;
     ol = ol || {};
     ol.phase = 'result';
+    cbo = null;
     gdo = null;
     hvo = null;
     wgo = null;
@@ -1600,7 +1611,7 @@
       .map((r) => `<div class="row ${r.id === net.myId ? 'me' : ''} ${eliminated.includes(r.id) ? 'out' : ''}">
         <span class="rk">${r.rank}</span>
         <span class="nm">${esc(r.name)}</span>
-        ${m.wg ? `<span class="meta">${m.wg.score[r.id]}칸</span>` : m.h13 ? `<span class="meta">벌점 ${m.h13.penalty[r.id]}</span>` : m.hsr ? `<span class="meta">칩 ${m.hsr.chips[r.id]}</span>` : m.duel ? `<span class="meta">${m.duel.score[r.id] || 0}점${m.duel.forfeit === r.id ? ' · 기권' : ''}</span>` : r.picks ? `<span class="cards">${r.picks.map((i) => cardHtml(dealt.grid[i], 'sm')).join('')}</span><span class="meta">${r.hand}</span>` : '<span class="meta">미제출</span>'}
+        ${m.cb ? `<span class="meta">${r.left ? '연결 끊김' : r.solved ? fmtTime(r.t / 1000) : '실패'} · 오답 ${r.wrong}</span>` : m.wg ? `<span class="meta">${m.wg.score[r.id]}칸</span>` : m.h13 ? `<span class="meta">벌점 ${m.h13.penalty[r.id]}</span>` : m.hsr ? `<span class="meta">칩 ${m.hsr.chips[r.id]}</span>` : m.duel ? `<span class="meta">${m.duel.score[r.id] || 0}점${m.duel.forfeit === r.id ? ' · 기권' : ''}</span>` : r.picks ? `<span class="cards">${r.picks.map((i) => cardHtml(dealt.grid[i], 'sm')).join('')}</span><span class="meta">${r.hand}</span>` : '<span class="meta">미제출</span>'}
         ${eliminated.includes(r.id) ? '<span class="badge-out">탈락</span>' : ''}
       </div>`)
       .join('');
@@ -1613,7 +1624,7 @@
       <div class="topbar"><span class="pill">${round} / ${total}판 결과</span><span class="pill">${esc(m.game || '기억포커')}</span></div>
       <div class="center">${headline}</div>
       ${amIn && meOut && !finished ? '<div class="notice">탈락했습니다. 남은 판은 관전합니다.</div>' : ''}
-      ${m.wg ? wgResultBody(m) : m.h13 ? h13ResultBody(m) : m.hsr ? hsResultBody(m) : m.duel ? duelResultBody(m) : `<div class="card-box">
+      ${m.cb ? cbResultBody(m) : m.wg ? wgResultBody(m) : m.h13 ? h13ResultBody(m) : m.hsr ? hsResultBody(m) : m.duel ? duelResultBody(m) : `<div class="card-box">
         <h3>공유 카드</h3>
         <div class="shared">${dealt.shared.map((c) => cardHtml(c)).join('')}</div>
         <h3>정답 격자</h3>
@@ -2131,6 +2142,68 @@
 
   function chipHtml(c, cls, attrs) {
     return `<button class="chip c${c.color} ${cls || ''}" ${attrs || ''}><b>${c.letter}</b><i>${c.num}</i><span>${CODE_DECK.shapes[c.shape]}</span></button>`;
+  }
+
+  /* 온라인 비밀 코드 해독 */
+  function cbBegin(g) {
+    const used = g.cbUsed || (g.cbUsed = []);
+    let pool = CODE_PUZZLES.map((_,i)=>i).filter(i=>!used.includes(i));
+    if (!pool.length) { used.length = 0; pool = CODE_PUZZLES.map((_,i)=>i); }
+    const i = pool[Math.floor(Math.random()*pool.length)], p = CODE_PUZZLES[i];
+    used.push(i);
+    g.finished = false; g.subs = {}; g.hard = Infinity;
+    g.cb = CodebreakOnline.create(g.alive.map(id=>g.players.find(p=>p.id===id)), p, p.answer[Math.floor(Math.random()*4)], Date.now(), g.round);
+    cbo = null; cbPush(); g.cbTimer = setInterval(cbTick, 250);
+  }
+  function cbPush() {
+    const g = net.game, now = Date.now();
+    if (!g || !g.cb) return;
+    const v = id => ({...CodebreakOnline.view(g.cb,id,now),total:g.total});
+    Object.entries(net.conns).forEach(([id,c])=>send(c,{t:'cbv',v:v(id)}));
+    cboView(v('h'));
+  }
+  function cbTick() {
+    const g = net.game;
+    if (!g || !g.cb || g.finished) return;
+    const changed = CodebreakOnline.tick(g.cb,Date.now(),id=>id==='h'||!!net.conns[id]);
+    if (CodebreakOnline.over(g.cb)) {
+      clearInterval(g.cbTimer); g.cbTimer = null;
+      const results = CodebreakOnline.results(g.cb), answer = g.cb.puzzle.answer;
+      g.cb = null; return hostConclude(results,{cb:{answer}});
+    }
+    if (changed) cbPush();
+  }
+  function cbAct(id,a) {
+    const g = net.game;
+    if (!g || !g.cb || g.finished) return;
+    if (CodebreakOnline.submit(g.cb,id,a,Date.now())) { cbPush(); cbTick(); }
+  }
+  function cbResultBody(m) {
+    return `<div class="card-box"><h3>정답</h3><div class="chips four">${m.cb.answer.split('').map(l=>chipHtml(CODE_DECK.cards[l.charCodeAt(0)-65],'sel','disabled')).join('')}</div></div>`;
+  }
+  const cboSec = () => Math.max(0,Math.ceil((cbo.v.left-Date.now()+cbo.at)/1000));
+  function cboView(v) {
+    const fresh = !cbo || cbo.v.round !== v.round;
+    if (fresh) {
+      cbo = { v, at:Date.now(), picks:[], xs:new Set(), xMode:false, pending:false, msg:'' };
+      stopTicker(); ticker = setInterval(()=>{ if (!cbo) return; const t=document.getElementById('timer'); if(t){t.textContent=fmtTime(cboSec());t.classList.toggle('low',cboSec()<=15);} },250);
+    } else {
+      if (v.me && cbo.v.me && (v.me.wrong !== cbo.v.me.wrong || v.me.done !== cbo.v.me.done)) {
+        cbo.pending=false; cbo.picks=[];
+        cbo.msg=v.me.solved?'정답입니다!':v.me.wrong<3?`오답입니다. 남은 기회 ${3-v.me.wrong}회`:'';
+      }
+      cbo.v=v; cbo.at=Date.now();
+    }
+    cboRender();
+  }
+  const cboCan = () => cbo && cbo.v.me && !cbo.v.me.done && !cbo.pending && cboSec()>0;
+  function cboRender() {
+    if(!cbo) return;
+    const v=cbo.v, deck=CODE_DECK.cards, locked=!cboCan();
+    const chips=deck.map((c,i)=>chipHtml(c,(cbo.picks.includes(i)?'sel':'')+(cbo.xs.has(i)?' x':''),`data-act="cboPick" data-i="${i}" ${locked?'disabled':''}`)).join('');
+    const status=v.players.map(p=>`<span class="pill ${p.solved?'ok':p.done?'warn':''}">${esc(p.name)} ${p.solved?'✓':p.done?'✗':'…'}</span>`).join('');
+    const action=!v.me?'<p class="sub">관전 중 · 결과를 기다려 주세요.</p>':v.me.solved?'<button class="btn secondary" disabled>정답! 다른 참가자 대기 중</button>':v.me.done?'<button class="btn secondary" disabled>제출 종료</button>':`<div class="seg"><button class="${cbo.xMode?'':'on'}" data-act="cboMode" data-v="pick">선택</button><button class="${cbo.xMode?'on':''}" data-act="cboMode" data-v="x">✕</button><button data-act="cboClear">선택 취소</button></div><button class="btn" data-act="cboSubmit" ${locked||cbo.picks.length!==4?'disabled':''}>제출 (${cbo.picks.length}/4)</button>`;
+    $app.innerHTML=`<div class="topbar"><span class="pill">${v.round} / ${v.total}판</span><span class="pill">비밀 코드 해독</span>${v.me?`<span class="pill">오답 ${v.me.wrong}/3</span>`:'<span class="pill warn">관전 중</span>'}</div><div class="timer" id="timer">${fmtTime(cboSec())}</div><div class="card-box"><h3>조건을 모두 만족하는 카드 4장은?</h3><ol class="conds"><li><b>${esc(v.hint)} 카드가 포함된다</b></li>${v.conds.map(t=>`<li>${esc(t)}</li>`).join('')}</ol></div>${cbo.msg?`<div class="notice">${esc(cbo.msg)}</div>`:''}<div class="chips">${chips}</div><div class="pickline">${cbo.picks.length?cbo.picks.slice().sort((a,b)=>a-b).map(i=>deck[i].letter).join(' '):'카드 4장을 고르세요'}</div>${action}<div class="seg" style="gap:6px">${status}</div><button class="btn secondary" data-act="netLeave">나가기</button>`;
   }
 
   function runCode() {
@@ -3524,6 +3597,10 @@
 
   /* ---------- 이벤트 ---------- */
   const A = {
+    cboPick: el=>{if(!cboCan())return;const i=+el.dataset.i,k=cbo.picks.indexOf(i);if(cbo.xMode){if(cbo.xs.has(i))cbo.xs.delete(i);else{cbo.xs.add(i);if(k>=0)cbo.picks.splice(k,1);}}else{cbo.xs.delete(i);if(k>=0)cbo.picks.splice(k,1);else if(cbo.picks.length<4)cbo.picks.push(i);}cbo.msg='';cboRender();},
+    cboMode: el=>{if(cboCan()){cbo.xMode=el.dataset.v==='x';cboRender();}},
+    cboClear: ()=>{if(cboCan()){cbo.picks=[];cbo.msg='';cboRender();}},
+    cboSubmit: ()=>{if(!cboCan()||cbo.picks.length!==4)return;const a={round:cbo.v.round,picks:cbo.picks.slice()};cbo.pending=true;cboRender();if(net.role==='host')cbAct('h',a);else send(net.hostConn,{t:'cbact',a});},
     home,
     rules,
     createRoom: () => createRoomScreen(),
